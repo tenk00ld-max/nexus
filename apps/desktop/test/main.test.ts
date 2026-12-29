@@ -1,4 +1,4 @@
-import { copyFileSync, mkdtempSync, readFileSync, existsSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -13,6 +13,11 @@ import { checkPatch, defaults, revive } from '../src/main/settings.ts'
 import { fetchSkin } from '../src/main/skins.ts'
 import { Updates, type Updater } from '../src/main/updates.ts'
 
+/** Puts the stand-in where Claude Code would be. Windows cannot start a script, so there it is laid out like an npm install. */
+function install(dir: string) {
+  const fake = join(import.meta.dirname, 'fake-claude.mjs'); if (process.platform !== 'win32') { copyFileSync(fake, join(dir, 'claude.mjs')); return join(dir, 'claude.mjs') }
+  const pkg = join(dir, 'node_modules', '@anthropic-ai', 'claude-code'); mkdirSync(pkg, { recursive: true }); copyFileSync(fake, join(pkg, 'cli.js')); writeFileSync(join(pkg, 'package.json'), '{"type":"module"}'); writeFileSync(join(dir, 'claude.cmd'), '@exit 1'); return join(dir, 'claude.cmd')
+}
 let dir: string, db: Database, s: Settings, events: ChatEvent[], chat: Chat, server: Server, asked: any[]
 const calls = () => existsSync(join(dir, 'log')) ? readFileSync(join(dir, 'log'), 'utf8').trim().split('\n').map(l => JSON.parse(l)) : []
 const settled = async (id: string) => { for (let i = 0; i < 400; i++) { const m = db.messages(id).at(-1); if (m?.role === 'assistant' && m.status !== 'streaming') return m; await new Promise(r => setTimeout(r, 20)) } throw new Error('never settled') }
@@ -21,7 +26,7 @@ const opus = 'claude-code/opus', small = 'ollama/llama3.2:3b'
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'nexus-')); process.env.FAKE_LOG = join(dir, 'log'); delete process.env.FAKE_LOST
-  copyFileSync(join(import.meta.dirname, 'fake-claude.mjs'), join(dir, 'claude.mjs')); asked = []
+  const program = install(dir); asked = []
   server = createServer((q, r) => {
     if (q.url === '/api/tags') return r.end(JSON.stringify({ models: [{ name: 'llama3.2:3b', size: 2e9 }, { name: 'nomic-embed-text', size: 3e8 }] }))
     if (q.url === '/api/version') return r.end('{"version":"0.9.0"}')
@@ -32,7 +37,7 @@ beforeEach(async () => {
     })
   })
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
-  db = new Database(join(dir, 'x.db')); s = { ...defaults('en'), claudePath: join(dir, 'claude.mjs'), ollamaUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}` }; events = []
+  db = new Database(join(dir, 'x.db')); s = { ...defaults('en'), claudePath: program, ollamaUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}` }; events = []
   chat = new Chat(db, [claudeCode({ path: () => s.claudePath, emptyFolder: dir }), ollama(() => s.ollamaUrl)], () => s, e => events.push(e))
 })
 afterEach(() => { chat.stopAll(); db.close(); server.close() })
@@ -104,7 +109,8 @@ describe('data', () => {
 })
 
 describe('finding Claude on Windows', () => {
-  const find = (files: string[]) => findClaude(null, { PATH: 'C:/npm' }, ((f: string) => files.includes(f)) as typeof existsSync, true, 'C:/me')
+  const slashes = (f: string) => f.replaceAll('\\', '/')
+  const find = (files: string[]) => { const l = findClaude(null, { PATH: 'C:/npm' }, ((f: string) => files.includes(slashes(f))) as typeof existsSync, true, 'C:/me'); return l && { command: slashes(l.command), prefix: l.prefix.map(slashes) } }
   it('takes the program, never the .cmd file', () => {
     expect(find(['C:/npm/claude.cmd', 'C:/npm/node_modules/@anthropic-ai/claude-code/cli.js'])).toEqual({ command: 'node.exe', prefix: ['C:/npm/node_modules/@anthropic-ai/claude-code/cli.js'] })
     expect(find(['C:/me/.local/bin/claude.exe'])!.command).toBe('C:/me/.local/bin/claude.exe'); expect(find(['C:/npm/claude.cmd'])).toBeNull()

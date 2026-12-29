@@ -15,7 +15,7 @@ await new Promise(r => server.listen(0, '127.0.0.1', r))
 const env = { ...process.env, PATH: dir + delimiter + process.env.PATH, FAKE_DELAY: '15', FAKE_LOG: join(dir, 'log'), LANG: 'en_US.UTF-8' }; delete env.ELECTRON_RUN_AS_NODE
 const launch = () => pw._electron.launch({ executablePath: require('electron'), args: [join(here, '..'), '--no-sandbox', ...(process.env.SCALE ? [`--force-device-scale-factor=${process.env.SCALE}`] : []), '--lang=en-US', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', `--user-data-dir=${join(dir, 'data')}`], env })
 let app = await launch(), p = await app.firstWindow(); const errors = []
-const watch = () => { p.setDefaultTimeout(8000); p.on('pageerror', e => errors.push(e.message)); p.on('console', m => { if (m.type() === 'error') errors.push(m.text()) }) }; watch()
+const watch = () => { p.setDefaultTimeout(process.env.CI ? 45000 : 8000); p.on('pageerror', e => errors.push(e.message)); p.on('console', m => { if (m.type() === 'error') errors.push(m.text()) }) }; watch()
 const shot = async n => { if (shots) await p.screenshot({ path: join(shots, `${n}.png`) }) }
 const go = n => p.getByRole('navigation').getByRole('button', { name: n, exact: true }).click()
 const step = async (name, f) => { try { await f(); console.log('ok  ', name) } catch (e) { await shot('failure'); console.error('FAIL', name); throw e } }
