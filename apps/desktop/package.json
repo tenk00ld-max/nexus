@@ -1,0 +1,37 @@
+{
+  "name": "@nexus/desktop",
+  "productName": "NEXUS",
+  "version": "0.1.0",
+  "description": "Personal AI Operating System",
+  "author": "NEXUS",
+  "private": true,
+  "type": "module",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "e2e": "electron-vite build && node test/e2e.mjs",
+    "dist": "electron-vite build && electron-builder --win --publish never"
+  },
+  "devDependencies": {
+    "@fontsource-variable/jetbrains-mono": "^6.0.1",
+    "@fontsource-variable/literata": "^6.0.2",
+    "@fontsource-variable/mona-sans": "^6.0.1",
+    "@fontsource/atkinson-hyperlegible": "^6.0.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "rehype-highlight": "^7.0.2",
+    "remark-gfm": "^4.0.1",
+    "tailwindcss": "^4.3.5",
+    "zustand": "^5.1.1"
+  }
+}

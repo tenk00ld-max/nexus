@@ -1,0 +1,26 @@
+{
+  "name": "nexus",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "app": "npm run dev -w @nexus/desktop",
+    "app:build": "npm run build -w @nexus/desktop",
+    "app:e2e": "npm run e2e -w @nexus/desktop",
+    "app:windows": "npm run dist -w @nexus/desktop",
+    "site": "npm run dev -w @nexus/site",
+    "site:build": "npm run build -w @nexus/site"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}
