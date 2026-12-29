@@ -62,6 +62,8 @@ export interface NexusApi {
   settings(): Settings
   saveSettings(patch: Partial<Omit<Settings, 'claudePath'>>): Settings
   pickClaude(): Promise<Settings>
+  /** Opens an interactive terminal for the person's own Claude Code sign-in. */
+  connectClaude(): Promise<void>
   forgetClaude(): Settings
   status(): Promise<ProviderStatus[]>
   models(): Promise<Model[]>
@@ -105,6 +107,6 @@ export interface NexusApi {
   installUpdate(): Promise<void>
   about(): { version: string; dataFolder: string }
 }
-export const METHODS: (keyof NexusApi)[] = ['settings', 'saveSettings', 'pickClaude', 'forgetClaude', 'status', 'models', 'conversations', 'categories', 'saveCategory', 'deleteCategory', 'pickWorkFolder', 'searchConversations', 'messages', 'editConversation', 'deleteConversation', 'send', 'retry', 'stop', 'previewRoute', 'routes', 'clearRoutes', 'optimizeLocally', 'projects', 'saveProject', 'pickProjectFolder', 'forgetProjectFolder', 'deleteProject', 'exportTheme', 'importTheme', 'exportData', 'eraseData', 'fileData', 'openFile', 'showFile', 'openPage', 'saveText', 'news', 'newsSeen', 'fetchSkin', 'updateState', 'checkForUpdate', 'installUpdate', 'about']
+export const METHODS: (keyof NexusApi)[] = ['settings', 'saveSettings', 'pickClaude', 'connectClaude', 'forgetClaude', 'status', 'models', 'conversations', 'categories', 'saveCategory', 'deleteCategory', 'pickWorkFolder', 'searchConversations', 'messages', 'editConversation', 'deleteConversation', 'send', 'retry', 'stop', 'previewRoute', 'routes', 'clearRoutes', 'optimizeLocally', 'projects', 'saveProject', 'pickProjectFolder', 'forgetProjectFolder', 'deleteProject', 'exportTheme', 'importTheme', 'exportData', 'eraseData', 'fileData', 'openFile', 'showFile', 'openPage', 'saveText', 'news', 'newsSeen', 'fetchSkin', 'updateState', 'checkForUpdate', 'installUpdate', 'about']
 /** The same methods seen from the window: every call is asynchronous. */
 export type RemoteApi = { [K in keyof NexusApi]: (...a: Parameters<NexusApi[K]>) => Promise<Awaited<ReturnType<NexusApi[K]>>> } & { onEvent(f: (e: ChatEvent) => void): () => void }
