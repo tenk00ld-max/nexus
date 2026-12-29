@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { Attachment, Conversation, Message, PlanUsage, Project, ProviderStatus, RemoteApi, Settings, UpdateState } from '../../shared/api.ts'
+import type { Attachment, Category, Conversation, Message, PlanUsage, Project, ProviderStatus, RemoteApi, Settings, UpdateState } from '../../shared/api.ts'
 import type { Mood } from '@nexus/buddy'
 import type { Model } from '@nexus/core'
 
@@ -11,15 +11,17 @@ const EMPTY: Draft = { text: '', attachments: [], original: null }
 
 interface State {
   ready: boolean; view: View; settings: Settings; models: Model[]; status: ProviderStatus[] | null; usage: PlanUsage[]
-  conversations: Conversation[]; projects: Project[]; active: string | null; projectId: string | null; messages: Message[]
+  conversations: Conversation[]; categories: Category[]; projects: Project[]; active: string | null; projectId: string | null; messages: Message[]
   /** One unsent message per conversation; '' is the new one. */
   drafts: Record<string, Draft>; pickedModel: string | null; notice: string | null; update: UpdateState | null
   /** The list of conversations is open. */
   history: boolean
+  /** The black hole is shown even where it is switched off: the hidden scene needs it. */
+  summon?: boolean
   /** What the buddy acts out. */
   mood: Mood
 }
-export const useNexus = create<State>(() => ({ ready: false, view: 'workspace', settings: null as unknown as Settings, models: [], status: null, usage: [], conversations: [], projects: [], active: null, projectId: null, messages: [], drafts: {}, pickedModel: null, notice: null, update: null, history: localStorage.folded !== '1' && innerWidth > 900, mood: 'free' }))
+export const useNexus = create<State>(() => ({ ready: false, view: 'workspace', settings: null as unknown as Settings, models: [], status: null, usage: [], conversations: [], categories: [], projects: [], active: null, projectId: null, messages: [], drafts: {}, pickedModel: null, notice: null, update: null, history: localStorage.folded !== '1' && innerWidth > 900, mood: 'free' }))
 useNexus.subscribe((s, was) => { if (s.history !== was.history) localStorage.folded = s.history ? '0' : '1' })
 const { setState: set, getState: get } = useNexus
 
@@ -39,8 +41,8 @@ export async function save(patch: Partial<Omit<Settings, 'claudePath'>>) {
   if (patch.integrations || patch.ollamaUrl) void refreshAIs(); else if (patch.modelEdits) set({ models: await api.models() })
 }
 export async function load() {
-  const [settings, conversations, projects] = await Promise.all([api.settings(), api.conversations(), api.projects()])
-  kept = settings.theme; set({ settings, conversations, projects, ready: true, update: await api.updateState() }); void refreshAIs()
+  const [settings, conversations, categories, projects] = await Promise.all([api.settings(), api.conversations(), api.categories(), api.projects()])
+  kept = settings.theme; set({ settings, conversations, categories, projects, ready: true, update: await api.updateState() }); void refreshAIs()
 }
 export async function open(id: string | null, projectId: string | null = null) {
   set({ active: id, view: 'workspace', messages: [], projectId: id ? get().conversations.find(c => c.id === id)?.projectId ?? null : projectId })

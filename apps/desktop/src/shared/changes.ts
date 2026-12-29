@@ -2,6 +2,11 @@ import type { News } from './api.ts'
 
 /** Newest first. Written for people, shown once after an update. Add an entry with every version. */
 export const CHANGES: News[] = [
+  { version: '0.6.0', items: [
+    ['Sort your conversations into categories: drag one onto a category, or use the label button.', 'Range tes discussions par catégories : glisse-les dessus, ou utilise le bouton étiquette.'],
+    ['A button next to your message chooses where the AI works: no folder, a folder of this PC, or Claude’s cloud.', 'Un bouton près du message choisit où l’IA travaille : aucun dossier, un dossier du PC, ou le cloud de Claude.'],
+    ['The hidden scene uses the black hole of the home page, and leads somewhere far more colourful.', 'La scène cachée utilise le trou noir de l’accueil, et mène dans un endroit bien plus coloré.']
+  ] },
   { version: '0.5.0', items: [
     ['Each model now shows its version, and older Claude models can be picked by hand.', 'Chaque modèle affiche sa version, et tu peux choisir à la main les anciens modèles Claude.'],
     ['The same button opens and closes a side panel.', 'Le même bouton ouvre et ferme un panneau latéral.'],

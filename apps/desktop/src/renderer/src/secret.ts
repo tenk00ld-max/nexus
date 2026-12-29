@@ -1,8 +1,11 @@
 /** What the buddy and the hidden scene share. */
+import type { BlackHole } from '@nexus/blackhole'
 import type { Buddy } from '@nexus/buddy'
 import { useNexus } from './store.ts'
 
 export const buddyRef: { current: Buddy | null } = { current: null }
+/** The hole of the home page, when it is on screen. */
+export const holeRef: { current: BlackHole | null } = { current: null }
 
 /** The black hole on screen, or else the middle of the window. */
 export function holeAt(): { x: number; y: number; reach: number; there: boolean } {

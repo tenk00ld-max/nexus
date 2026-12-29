@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes
 import { MARK, MARK_VIEWBOX, mountBlackHole, type BlackHole } from '@nexus/blackhole'
 import { useT } from '../i18n.ts'
 import { useNexus } from '../store.ts'
+import { holeRef } from '../secret.ts'
 import { onWallpaper } from '../wallpaper.ts'
 
 const KIND = { main: 'bg-accent text-on-accent font-semibold hover:bg-glow', soft: 'bg-surface border border-line hover:border-muted/50', quiet: 'text-muted hover:text-text hover:bg-text/7' }
@@ -44,6 +45,7 @@ export function Hole({ className, stir = 0 }: { className?: string; stir?: numbe
   const ref = useRef<HTMLCanvasElement>(null), hole = useRef<BlackHole | null>(null), heat = useRef(0), { colors, animations, wallpaperLight } = useNexus(s => s.settings.theme), light = wallpaperLight / 100
   useEffect(() => {
     const h = hole.current = mountBlackHole(ref.current!, { accent: colors.accent, glow: colors.glow, ground: colors.bg, light, animate: animations, zoom: 0.92, maxPixels: 900_000, pointer: true })
+    holeRef.current = h
     const off = onWallpaper(c => h.wall(c)); if (!animations) return () => { off(); h.destroy() }
     // It opens from a point, flares, then rests.
     let frame = 0; const born = performance.now(); heat.current = 1.6

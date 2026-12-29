@@ -1,25 +1,25 @@
 /** The other side of the hole: two facing whirlpools, the camera flies to the middle, and King is there, floating. */
 import { figure, loadSkin } from '@nexus/buddy'
-import { AdditiveBlending, AmbientLight, Box3, BufferAttribute, BufferGeometry, DirectionalLight, DoubleSide, Group, Mesh, PerspectiveCamera, Points, PointsMaterial, Scene, ShaderMaterial, Vector3, WebGLRenderer, type Object3D } from 'three'
+import { AdditiveBlending, AmbientLight, AnimationMixer, Box3, BufferAttribute, BufferGeometry, DirectionalLight, DoubleSide, Group, Mesh, PerspectiveCamera, Points, PointsMaterial, Scene, ShaderMaterial, TextureLoader, Vector3, WebGLRenderer, type Object3D } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import kingSkin from './assets/king.png?inline'
 import model from './assets/spirals.glb?inline'
+import spiralPicture from './assets/spiral.jpg?inline'
+import glowPicture from './assets/glow.png?inline'
 
 export type KingAct = 'arrive' | 'talk' | 'scold' | 'cheer' | 'sigh'
 export interface Dimension { act(a: KingAct): void; /** The hole takes everything back. */ leave(): void; destroy(): void }
 
-const VERTEX = 'varying vec3 at; void main() { at = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }'
-// The model's discs lie in its x-z plane: arms of colour wind around that axis.
-const FRAGMENT = `precision highp float; varying vec3 at; uniform float time, ring, centre;
-vec3 hue(float k) { return .5 + .5 * cos(6.2831 * (k + vec3(0., .33, .62))); }
+// The model's discs lie in its x-z plane. Its own pictures are laid flat on them and turn with each ring.
+const VERTEX = 'varying vec2 at; void main() { at = position.xz * vec2(length(modelMatrix[0].xyz), length(modelMatrix[2].xyz)) / 10.; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }'
+const FRAGMENT = `precision highp float; varying vec2 at; uniform sampler2D spiral, glow; uniform float time, centre;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5); }
 void main() {
-  float r = length(at.xz) + 1e-4, a = atan(at.z, at.x) / 6.2831;
-  float arm = a * 3. + log(r) * 1.35 - time * (.09 + ring * .013);
-  float wave = .5 + .5 * sin(arm * 6.2831), fine = .5 + .5 * sin((a * 17. + r * 9. - time * .5) * 6.2831);
-  vec3 c = hue(arm * .33 + r * .35 + ring * .06 - time * .03) * (.18 + .82 * wave * wave) * (.8 + .2 * fine);
-  vec2 cell = floor(vec2(a * 260., r * 90. - time * 3.)); c += step(.985, hash(cell)) * .7;
-  c += vec3(.55, 1., .98) * exp(-r * 7.) * 1.4;
+  float r = length(at);
+  vec3 c = texture2D(spiral, at * .5 + .5).rgb * mix(.3, 1., smoothstep(.06, .45, r)); // the picture's white heart would blind
+  vec2 g = at * 70., cell = floor(g); float dot_ = step(.8, hash(cell)) * smoothstep(.32, .12, length(fract(g) - .5));
+  c += dot_ * (.55 + .45 * sin(time * 3. + hash(cell + 7.) * 6.28)) * .6;
+  c += texture2D(glow, at * 2.6 + .5).rgb * step(r, .19) * .9;
   gl_FragColor = vec4(c * centre, 1.);
 }`
 
@@ -30,12 +30,12 @@ export async function openDimension(canvas: HTMLCanvasElement, calm: boolean): P
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5)); renderer.setClearColor('#05020c'); renderer.autoClear = false
   const world = new Scene(), cam = new PerspectiveCamera(62, 1, 0.05, 400), front = new Scene(), eye = new PerspectiveCamera(24, 1, 10, 900)
   const gltf = await new GLTFLoader().parseAsync(bytes(model), '')
-  const materials: ShaderMaterial[] = [], spin: [Object3D, number][] = []
-  let n = 0
+  const materials: ShaderMaterial[] = [], loader = new TextureLoader(), [spiral, glow] = await Promise.all([loader.loadAsync(spiralPicture), loader.loadAsync(glowPicture)])
+  const mixer = new AnimationMixer(gltf.scene); for (const a of gltf.animations) mixer.clipAction(a).play()
   gltf.scene.traverse(o => {
     if (!(o instanceof Mesh)) return
-    const ring = n++, m = new ShaderMaterial({ vertexShader: VERTEX, fragmentShader: FRAGMENT, side: DoubleSide, uniforms: { time: { value: 0 }, ring: { value: ring % 9 }, centre: { value: 1 } } })
-    o.material = m; materials.push(m); if (/^Sphere|^Cylinder/.test(o.name)) spin.push([o, (ring % 2 ? 1 : -1) * (0.05 + (ring % 9) * 0.022)])
+    const m = new ShaderMaterial({ vertexShader: VERTEX, fragmentShader: FRAGMENT, side: DoubleSide, uniforms: { spiral: { value: spiral }, glow: { value: glow }, time: { value: 0 }, centre: { value: 1 } } })
+    o.material = m; materials.push(m)
   })
   // Centred, its axis towards the camera, ten units wide.
   const box = new Box3().setFromObject(gltf.scene), mid = box.getCenter(new Vector3()), size = box.getSize(new Vector3()), k = 20 / Math.max(size.x, size.z)
@@ -61,7 +61,7 @@ export async function openDimension(canvas: HTMLCanvasElement, calm: boolean): P
     // In from far away, to the middle of the two whirlpools.
     cam.position.set(Math.sin(time * 0.21) * 0.35 * fly, Math.cos(time * 0.17) * 0.25 * fly, half * 0.55 + (1 - fly) * 34 - out * (half * 1.4))
     cam.lookAt(0, 0, -half); cam.rotation.z += (1 - fly) * 3.2 + out * out * 7; cam.fov = 62 + (1 - fly) * 30 + out * 90; cam.updateProjectionMatrix()
-    for (const [o, v] of spin) o.rotation.y += v * dt * (1 + out * 30)
+    mixer.update(dt * (1 + out * 12))
     for (const m of materials) { m.uniforms.time!.value = time + out * out * 40; m.uniforms.centre!.value = 1 - smooth((out - 0.7) / 0.3) }
     stars.rotation.z = time * 0.04 + out * 6
     // King: flying, and talking with his hands.
@@ -89,7 +89,7 @@ export async function openDimension(canvas: HTMLCanvasElement, calm: boolean): P
     destroy() {
       cancelAnimationFrame(frame); removeEventListener('resize', resize)
       for (const s of [world, front]) s.traverse(o => { const m = o as Mesh; m.geometry?.dispose(); if (m.material) for (const x of [m.material].flat()) x.dispose() })
-      renderer.dispose(); renderer.forceContextLoss()
+      spiral.dispose(); glow.dispose(); renderer.dispose(); renderer.forceContextLoss()
     }
   }
 }

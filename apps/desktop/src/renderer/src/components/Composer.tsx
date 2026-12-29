@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Attachment } from '../../../shared/api.ts'
 import { useT, type Key } from '../i18n.ts'
 import { api, fail, save, send, setDraft, useDraft, useNexus } from '../store.ts'
+import { WorkFolder } from './WorkFolder.tsx'
 import { Select } from './Pop.tsx'
 import { Button, Icon } from './ui.tsx'
 
@@ -42,6 +43,7 @@ export function Composer({ busy }: { busy: boolean }) {
         <button type="button" title={t('optimize')} disabled={!d.text.trim() || working} onClick={() => improve(mode)} className="flex items-center gap-2 px-3 py-1.5 text-[0.93rem] font-medium transition-colors enabled:hover:text-glow"><Sparkle size={15} className="text-accent" />{working ? t('optimizing') : 'Prompt OP'}</button>
         <Select label={t('mode')} value={mode} onChange={v => { const m = v as Mode; if (d.original !== null) void improve(m); else void save({ promptOp: { ...settings.promptOp, mode: m } }) }} className="border-l border-line py-1.5 pr-2 pl-2.5 text-[0.9rem] text-muted hover:text-text" options={MODES.map(m => ({ id: m, name: t(m), note: t(`${m}Note` as Key) }))} />
       </div>
+      <WorkFolder disabled={busy} />
       <div className="flex min-w-0 flex-1 items-center justify-end gap-2.5 text-[0.9rem] text-muted">
         <span className={`truncate ${route && !pickedModel && full ? 'see rounded-ctl bg-surface px-2.5 py-1' : ''}`} aria-live="polite">{route && !pickedModel && full && `${t(`t.${route.classification.task}` as Key)}: ${route.model.name}, ${t(`r.${route.reasons[0]}` as Key)}`}</span>
         <span data-perch="3" className="see flex min-w-0 max-w-52 rounded-ctl border border-line bg-surface"><Select label={t('model')} align="end" value={pickedModel ?? ''} onChange={v => useNexus.setState({ pickedModel: v || null })} className="min-w-0 px-2.5 py-1.5 text-text" options={[{ id: '', name: settings.router.enabled ? t('auto') : route?.model.name ?? t('auto'), note: settings.router.enabled ? t('autoNote') : undefined }, ...models.filter(m => !settings.router.blocked.includes(m.id)).map(m => ({ id: m.id, name: m.name, note: m.local ? t('onThisPC') : `${t('quality')} ${m.quality}/5, ${t('speed').toLowerCase()} ${m.speed}/5` }))]} /></span>

@@ -150,8 +150,8 @@ input[type='range']:hover::-webkit-slider-thumb { transform: scale(1.12) } input
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important } }
 
 /* The secret: everything falls into the hole, and the other side. */
-#root { transition: transform 1.8s cubic-bezier(.65, 0, .25, 1), filter 1.8s ease, opacity 1.8s ease; }
-#root.sucked { transform: rotate(560deg) scale(.001); filter: blur(5px) saturate(2); opacity: 0; transition-duration: 2.3s; transition-timing-function: cubic-bezier(.6, 0, .9, .45), ease-in, ease-in; }
+.pulled { transition: rotate 1.8s cubic-bezier(.65, 0, .25, 1), scale 1.8s cubic-bezier(.65, 0, .25, 1), filter 1.8s ease, opacity 1.8s ease !important; }
+.pulled.sucked { rotate: 560deg; scale: .001; filter: blur(5px) saturate(2); opacity: 0 !important; transition-duration: 2.3s !important; }
 .secret { position: fixed; inset: 0; z-index: 60; overflow: hidden; -webkit-app-region: no-drag; }
 .secret[data-phase="there"], .secret[data-phase="ghost"] { background: #05020c; }
 .secret > canvas { position: absolute; pointer-events: none; transform-origin: 50% 50%; }

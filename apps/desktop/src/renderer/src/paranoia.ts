@@ -2,7 +2,9 @@
 const clamp = (v: number, a = 0, b = 1) => Math.max(a, Math.min(b, v)), soft = (x: number) => x * x * (3 - 2 * x), between = (t: number, a: number, b: number) => clamp((t - a) / (b - a))
 const spring = (p: number) => p <= 0 ? 0 : p >= 1 ? 1 : 1 - Math.exp(-6 * p) * Math.cos(p * 11)
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg"><defs><radialGradient id="pg1"><stop offset="0" stop-color="#8f3dff" stop-opacity=".95"/><stop offset=".45" stop-color="#6a1fe0" stop-opacity=".55"/><stop offset="1" stop-color="#5a14c8" stop-opacity="0"/></radialGradient></defs><g class="aura"><circle cx="36" cy="34" r="60" fill="url(#pg1)"/></g><g class="corps"><path fill="#fff" d="M36 1C19 1 13 17 11 31 9 45 5 52 1 59q-2 5 5 4 6-1 9 2 5 4 11 0 4-3 10 1 6-4 10-1 6 4 11 0 3-3 9-2 7 1 5-4c-4-7-8-14-10-28C59 17 53 1 36 1Z"/><g fill="#08060f"><g class="yeux"><ellipse cx="29" cy="28" rx="4.5" ry="9"/><ellipse cx="45" cy="28" rx="4.5" ry="9"/></g></g></g><circle class="rond" r="0" fill="#a34dff"/></svg>'
-const ORBIT = 1.6, DIVE = 5.4, IN = 6.9
+const ORBIT = 1.6, DIVE = 5.4
+/** When the orb reaches the eye. */
+export const IN = 6.9
 export const LASTS = IN + 1.3
 
 export function ghost(host: HTMLElement) {

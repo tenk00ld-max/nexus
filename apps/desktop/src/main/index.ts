@@ -54,6 +54,16 @@ function start() {
     conversations: () => db.conversations(), searchConversations: t => db.search(String(t).slice(0, 200)), messages: id => db.messages(id),
     editConversation: (id, p) => { if (p.projectId !== undefined) db.setSession(id, null); return db.editConversation(id, p) },
     deleteConversation: id => { chat.stop(id); db.deleteConversation(id) },
+    categories: () => db.categories(), saveCategory: c => db.saveCategory(c), deleteCategory: id => db.deleteCategory(id),
+    async pickWorkFolder() {
+      const f = await open({ properties: ['openDirectory'] }); if (!f) return null
+      const known = db.projects().find(p => p.folder === f); if (known) return known
+      // What the AI may do there is asked in a system window, never decided by the page.
+      const allowed = (await dialog.showMessageBox(win!, { type: 'question', message: fr() ? `Que peut faire l’IA dans « ${basename(f)} » ?` : `What may the AI do in “${basename(f)}”?`, detail: f, buttons: fr() ? ['Annuler', 'Lire seulement', 'Lire et modifier'] : ['Cancel', 'Read only', 'Read and write'], defaultId: 1, cancelId: 0, noLink: true })).response
+      if (!allowed) return null
+      const p = db.saveProject({ name: basename(f), notes: '', canRead: false }); db.setProjectFolder(p.id, f)
+      return db.saveProject({ id: p.id, name: p.name, notes: '', canRead: true, canWrite: allowed === 2 })
+    },
     send: r => chat.send(r), retry: (id, m) => chat.retry(id, m), stop: id => chat.stop(id),
     previewRoute: (t, m, v) => chat.preview(t, m, v), routes: () => db.routes(), clearRoutes: () => db.clearRoutes(),
     optimizeLocally: (t, m) => chat.optimizeLocally(t, m),

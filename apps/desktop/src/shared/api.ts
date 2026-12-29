@@ -14,7 +14,9 @@ export interface Trace {
   /** Files it wrote or received. */
   files: string[]
 }
-export interface Conversation { id: string; title: string; projectId: string | null; pinned: boolean; updatedAt: number }
+/** A subject the person sorts conversations under. */
+export interface Category { id: string; name: string; color: string }
+export interface Conversation { id: string; title: string; projectId: string | null; categoryId: string | null; pinned: boolean; updatedAt: number }
 export interface Project { id: string; name: string; notes: string; folder: string | null; /** Lets Claude Code read the folder. */ canRead: boolean; /** Lets it also create and change files there, nowhere else. */ canWrite: boolean; createdAt: number }
 export interface RouteRecord { id: number; at: number; conversationId: string; modelId: string; how: Route['how']; task: string; complexity: number; reasons: string[] }
 
@@ -64,9 +66,14 @@ export interface NexusApi {
   status(): Promise<ProviderStatus[]>
   models(): Promise<Model[]>
   conversations(): Conversation[]
+  categories(): Category[]
+  saveCategory(c: { id?: string; name: string; color: string }): Category
+  deleteCategory(id: string): void
+  /** Asks for a folder to work in and returns the project that stands for it. */
+  pickWorkFolder(): Promise<Project | null>
   searchConversations(text: string): string[]
   messages(conversationId: string): Message[]
-  editConversation(id: string, patch: Partial<Pick<Conversation, 'title' | 'projectId' | 'pinned'>>): Conversation
+  editConversation(id: string, patch: Partial<Pick<Conversation, 'title' | 'projectId' | 'categoryId' | 'pinned'>>): Conversation
   deleteConversation(id: string): void
   send(r: SendRequest): Promise<{ conversationId: string }>
   retry(conversationId: string, model: string | null): Promise<void>
@@ -98,6 +105,6 @@ export interface NexusApi {
   installUpdate(): Promise<void>
   about(): { version: string; dataFolder: string }
 }
-export const METHODS: (keyof NexusApi)[] = ['settings', 'saveSettings', 'pickClaude', 'forgetClaude', 'status', 'models', 'conversations', 'searchConversations', 'messages', 'editConversation', 'deleteConversation', 'send', 'retry', 'stop', 'previewRoute', 'routes', 'clearRoutes', 'optimizeLocally', 'projects', 'saveProject', 'pickProjectFolder', 'forgetProjectFolder', 'deleteProject', 'exportTheme', 'importTheme', 'exportData', 'eraseData', 'fileData', 'openFile', 'showFile', 'openPage', 'saveText', 'news', 'newsSeen', 'fetchSkin', 'updateState', 'checkForUpdate', 'installUpdate', 'about']
+export const METHODS: (keyof NexusApi)[] = ['settings', 'saveSettings', 'pickClaude', 'forgetClaude', 'status', 'models', 'conversations', 'categories', 'saveCategory', 'deleteCategory', 'pickWorkFolder', 'searchConversations', 'messages', 'editConversation', 'deleteConversation', 'send', 'retry', 'stop', 'previewRoute', 'routes', 'clearRoutes', 'optimizeLocally', 'projects', 'saveProject', 'pickProjectFolder', 'forgetProjectFolder', 'deleteProject', 'exportTheme', 'importTheme', 'exportData', 'eraseData', 'fileData', 'openFile', 'showFile', 'openPage', 'saveText', 'news', 'newsSeen', 'fetchSkin', 'updateState', 'checkForUpdate', 'installUpdate', 'about']
 /** The same methods seen from the window: every call is asynchronous. */
 export type RemoteApi = { [K in keyof NexusApi]: (...a: Parameters<NexusApi[K]>) => Promise<Awaited<ReturnType<NexusApi[K]>>> } & { onEvent(f: (e: ChatEvent) => void): () => void }
