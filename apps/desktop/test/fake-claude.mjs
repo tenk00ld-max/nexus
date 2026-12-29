@@ -14,7 +14,7 @@ if (said.includes('FAIL')) { say({ type: 'result', is_error: true, result: 'Not 
 const tools = opt('--tools').split(',').filter(Boolean), user = opt('--setting-sources') === 'user', linked = !a.includes('--strict-mcp-config')
 say({ type: 'system', subtype: 'init', claude_code_version: '9.9.9', tools, skills: user ? ['docs', 'pdf'] : [], mcp_servers: linked ? [{ name: 'plugin:emerald:coffre', status: 'connected' }, { name: 'link', status: 'connected' }] : [] }); console.log('not json')
 const use = (id, name, input, content = 'ok', is_error = false) => { say({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } }); say({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content, is_error }] } }) }
-if (said.includes('MAKE')) {
+if (/MAKE|star map/.test(said)) {
   if (tools.includes('Skill')) use('s', 'Skill', { skill: 'docs' })
   if (linked) use('m', 'mcp__plugin_emerald_coffre__emerald_lis', {}, [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' } }])
   if (tools.includes('Write')) { writeFileSync(join(process.cwd(), 'site.html'), '<h1>Hi</h1>'); use('w', 'Write', { file_path: join(process.cwd(), 'site.html') }); use('x', 'Write', { file_path: '/elsewhere/x.txt' }, 'denied', true) }

@@ -57,9 +57,9 @@ try {
   await step('shows where Claude works, what it used and what it made', async () => {
     const side = () => p.getByRole('complementary', { name: 'Behind the work' })
     await go('Integrations'); await p.locator('label', { hasText: 'Use my skills' }).click(); await p.locator('label', { hasText: 'Use my connectors' }).click(); await p.waitForTimeout(200)
-    const work = join(dir, 'work'); mkdirSync(work); await app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }) }, work)
+    const work = join(shots ? tmpdir() : dir, 'star-map'); mkdirSync(work, { recursive: true }); await app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }) }, work)
     await go('Projects'); await p.getByRole('button', { name: 'Choose a folder' }).click(); await p.locator('label', { hasText: 'create and change files' }).click(); await p.waitForTimeout(200); await p.getByRole('button', { name: 'Start a conversation' }).click()
-    await box().fill('MAKE a star map'); await box().press('Enter'); await side().getByText('Star map.html').waitFor(); await side().getByText('site.html').waitFor(); await side().getByText('Claude Code 9.9.9').waitFor(); await side().getByText('docs', { exact: true }).first().waitFor()
+    await box().fill('Make me a star map page'); await box().press('Enter'); await side().getByText('Star map.html').waitFor(); await side().getByText('site.html').waitFor(); await side().getByText('Claude Code 9.9.9').waitFor(); await side().getByText('docs', { exact: true }).first().waitFor()
     await side().locator('label', { hasText: 'plugin:emerald:coffre' }).click(); await p.waitForTimeout(200); assert.deepEqual((await p.evaluate(() => window.nexus.settings())).claude.allowed, ['plugin:emerald:coffre']); await shot('panel')
     await app.evaluate(({ shell }) => { shell.openPath = async f => { globalThis.opened = f; return '' } }); await side().getByRole('button', { name: 'Open site.html' }).click(); await p.waitForTimeout(200); assert.equal(await app.evaluate(() => globalThis.opened), join(work, 'site.html'))
     await assert.rejects(p.evaluate(() => window.nexus.openFile('../x', 0)))
@@ -67,7 +67,7 @@ try {
   })
   await step('stays readable on a wallpaper', async () => {
     const wall = await p.evaluate(() => { const c = document.createElement('canvas'); c.width = 1600; c.height = 900; const g = c.getContext('2d'); for (let i = 0; i < 400; i++) { g.fillStyle = `hsl(${i * 37 % 360} 80% ${45 + i % 5 * 11}%)`; g.fillRect(i * 131 % 1600, i * 71 % 900, 190, 120) } return c.toDataURL('image/webp') })
-    const before = await p.evaluate(() => window.nexus.settings()); await p.evaluate(([t, w]) => window.nexus.saveSettings({ theme: { ...t, wallpaper: w } }), [before.theme, wall]); await p.reload(); await p.getByRole('button', { name: /^MAKE a star/ }).first().click(); await p.locator('article').waitFor(); await p.waitForTimeout(500); await shot('wallpaper')
+    const before = await p.evaluate(() => window.nexus.settings()); await p.evaluate(([t, w]) => window.nexus.saveSettings({ theme: { ...t, wallpaper: w } }), [before.theme, wall]); await p.reload(); await p.getByRole('button', { name: /^Make me a star/ }).first().click(); await p.locator('article').waitFor(); await p.waitForTimeout(500); await shot('wallpaper')
     await go('Settings'); await p.waitForTimeout(300); await shot('wallpaper-settings'); await go('Workspace'); await p.getByRole('button', { name: 'New conversation' }).click(); await p.waitForTimeout(700); await shot('wallpaper-empty'); await p.evaluate(t => window.nexus.saveSettings({ theme: t }), before.theme); await p.reload(); await p.getByText('What are we working on?').waitFor()
   })
   await step('offers an update and follows it', async () => {
