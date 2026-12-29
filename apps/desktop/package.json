@@ -22,7 +22,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
-    "electron": "^45.8.2",
+    "electron": "45.8.2",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "lucide-react": "^1.96.0",
@@ -33,5 +33,40 @@
     "remark-gfm": "^4.0.1",
     "tailwindcss": "^4.3.5",
     "zustand": "^5.1.1"
+  },
+  "build": {
+    "appId": "app.nexus.desktop",
+    "productName": "NEXUS",
+    "artifactName": "NEXUS-${version}-setup.${ext}",
+    "directories": {
+      "buildResources": "build",
+      "output": "release"
+    },
+    "files": [
+      "out/**",
+      "build/icon.png"
+    ],
+    "asar": true,
+    "electronLanguages": [
+      "en-US",
+      "fr"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false
+    }
   }
 }

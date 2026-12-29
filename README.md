@@ -1,0 +1,38 @@
+# NEXUS
+
+One mind. Infinite possibilities. A Windows app that brings several AIs, projects and prompts into one place, and its site.
+
+## Run it
+Needs Node 22 or later.
+
+| Command | What it does |
+|---|---|
+| `npm install` | Installs everything |
+| `npm run app` | Starts the app |
+| `npm run site` | Starts the site |
+| `npm test` | Tests the logic, the engine and the release reader |
+| `npm run app:e2e` | Builds the app and drives it (needs Playwright) |
+| `npm run app:windows` | Makes the Windows installer, in `apps/desktop/release` |
+
+## Where things are
+- `packages/core`: Prompt OP, router, personalities, themes. No network, no files.
+- `packages/blackhole`: the black hole and the mark.
+- `apps/desktop`: the app. `main` holds data and AIs, `preload` is the only door, `renderer` is the window.
+- `apps/site`: the site. Its demos run `packages/core`.
+- `docs/superpowers`: design and plan.
+
+To add an AI, write a `Provider` (`apps/desktop/src/main/provider.ts`) and list it in `main/index.ts`.
+
+## Safety rules
+- The window has no Node and no network. Every value it sends is checked in `main/settings.ts`.
+- Claude Code is started without tools. A project can grant reading of its folder, nothing more. Its credentials are never opened.
+- A blocked model is refused by the engine, not only hidden.
+
+## Before going public
+1. Fill `apps/site/src/config.ts` (contact, publisher, host).
+2. Try the installer on a real Windows PC. It is not signed, so SmartScreen will warn.
+3. Read Anthropic's current terms on starting Claude Code from another app.
+4. Publish a release, then run the Site workflow.
+
+## Not built yet
+Brain, Emerald, Link, agents working together, MCP, Skills.

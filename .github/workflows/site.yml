@@ -1,0 +1,17 @@
+# Publishes the site to GitHub Pages. Started by hand: the site goes public only when someone decides it.
+name: Site
+on: { workflow_dispatch: {} }
+permissions: { contents: read, pages: write, id-token: write }
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: { name: github-pages }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci && npm run site:build
+        env: { VITE_GITHUB_REPOSITORY: '${{ github.repository }}' }
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: apps/site/dist }
+      - uses: actions/deploy-pages@v4
