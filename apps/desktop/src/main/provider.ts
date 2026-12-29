@@ -1,0 +1,26 @@
+import type { Model, ProviderId } from '@nexus/core'
+import type { Attachment, PlanUsage, ProviderStatus } from '../shared/api.ts'
+
+export interface Turn { role: 'user' | 'assistant'; text: string; attachments: Attachment[] }
+export interface ChatRequest {
+  model: string; system: string
+  /** Everything said before `message`. A provider that keeps its own session only gets what it has not seen. */
+  history: Turn[]; message: Turn
+  session?: { id: string; resume: boolean }
+  /** Folder the person opened to this conversation, read only. */
+  folder?: string | null
+  signal: AbortSignal
+  onText(delta: string): void
+  onUsage?(u: PlanUsage[]): void
+}
+export interface Provider {
+  id: ProviderId
+  status(): Promise<ProviderStatus>
+  models(): Promise<Model[]>
+  chat(r: ChatRequest): Promise<void>
+}
+/** `code` is shown to the person in their language; `detail` is what the provider said. */
+export class ProviderError extends Error { constructor(public code: 'missing' | 'signed-out' | 'session-lost' | 'unreachable' | 'limit' | 'failed', public detail = '') { super(`${code}:${detail}`) } }
+
+/** A message with its text files written out, for models that only take text. */
+export const withFiles = (t: Turn) => [...t.attachments.filter(a => a.kind === 'text').map(a => `<file name="${a.name.replace(/["<>]/g, '')}">\n${a.data}\n</file>`), t.text].join('\n\n')

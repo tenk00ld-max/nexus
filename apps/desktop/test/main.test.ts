@@ -1,0 +1,109 @@
+import { copyFileSync, mkdtempSync, readFileSync, existsSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { ChatEvent, Settings } from '../src/shared/api.ts'
+import { Chat } from '../src/main/chat.ts'
+import { claudeCode, findClaude } from '../src/main/claude-code.ts'
+import { Database } from '../src/main/db.ts'
+import { ollama } from '../src/main/ollama.ts'
+import { checkPatch, defaults } from '../src/main/settings.ts'
+
+let dir: string, db: Database, s: Settings, events: ChatEvent[], chat: Chat, server: Server, asked: any[]
+const calls = () => existsSync(join(dir, 'log')) ? readFileSync(join(dir, 'log'), 'utf8').trim().split('\n').map(l => JSON.parse(l)) : []
+const settled = async (id: string) => { for (let i = 0; i < 400; i++) { const m = db.messages(id).at(-1); if (m?.role === 'assistant' && m.status !== 'streaming') return m; await new Promise(r => setTimeout(r, 20)) } throw new Error('never settled') }
+const send = async (text: string, o: { id?: string; model?: string | null; projectId?: string } = {}) => { const { conversationId } = await chat.send({ conversationId: o.id ?? null, projectId: o.projectId ?? null, text, attachments: [], model: o.model ?? null }); return { id: conversationId, reply: await settled(conversationId) } }
+const opus = 'claude-code/opus', small = 'ollama/llama3.2:3b'
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'nexus-')); process.env.FAKE_LOG = join(dir, 'log'); delete process.env.FAKE_LOST
+  copyFileSync(join(import.meta.dirname, 'fake-claude.mjs'), join(dir, 'claude.mjs')); asked = []
+  server = createServer((q, r) => {
+    if (q.url === '/api/tags') return r.end(JSON.stringify({ models: [{ name: 'llama3.2:3b', size: 2e9 }, { name: 'nomic-embed-text', size: 3e8 }] }))
+    if (q.url === '/api/version') return r.end('{"version":"0.9.0"}')
+    let b = ''; q.on('data', d => { b += d }).on('end', () => {
+      asked.push(JSON.parse(b)); if (b.includes('CRASH')) { r.statusCode = 500; return r.end('{"error":"out of memory"}') }
+      const bytes = Buffer.from('{"message":{"content":"caf"}}\n{"message":{"content":"é"}}\n{"done":true}\n'), at = bytes.indexOf(0xc3) + 1
+      r.write(bytes.subarray(0, at)); setTimeout(() => r.end(bytes.subarray(at)), 20)
+    })
+  })
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
+  db = new Database(join(dir, 'x.db')); s = { ...defaults('en'), claudePath: join(dir, 'claude.mjs'), ollamaUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}` }; events = []
+  chat = new Chat(db, [claudeCode({ path: () => s.claudePath, emptyFolder: dir }), ollama(() => s.ollamaUrl)], () => s, e => events.push(e))
+})
+afterEach(() => { chat.stopAll(); db.close(); server.close() })
+
+describe('Claude Code', () => {
+  it('streams an answer, without tools, personal settings or MCP servers', async () => {
+    const { id, reply } = await send('hello', { model: opus })
+    expect(reply).toMatchObject({ status: 'done', model: opus }); expect(reply.text).toContain('from opus')
+    expect(events.filter(e => e.type === 'delta').map(e => e.type === 'delta' && e.text).join('')).toBe(reply.text)
+    const { args } = calls()[0]; expect(args[args.indexOf('--tools') + 1]).toBe(''); expect(args).toContain('--strict-mcp-config'); expect(args[args.indexOf('--setting-sources') + 1]).toBe('')
+    expect(events).toContainEqual({ type: 'usage', usage: expect.arrayContaining([expect.objectContaining({ window: 'seven_day', used: 0.42 })]) }); expect(db.conversations()[0]!.id).toBe(id)
+  })
+  it('continues its session, and is told once what another AI said', async () => {
+    const { id } = await send('one', { model: opus }); await send('two', { id, model: small }); await send('three', { id, model: opus }); await send('four', { id, model: opus })
+    const [a, b, c] = calls(), sid = a.args[a.args.indexOf('--session-id') + 1]
+    expect(b.args[b.args.indexOf('--resume') + 1]).toBe(sid); expect(b.text).toContain('two'); expect(b.text).toContain('café'); expect(b.text).not.toContain('one'); expect(c.text).toBe('four')
+    expect(asked[0].messages.map((m: any) => m.content).join()).toContain('one')
+  })
+  it('sends the whole history again when the session is gone', async () => {
+    const { id } = await send('first', { model: opus }); process.env.FAKE_LOST = '1'
+    expect((await send('second', { id, model: opus })).reply.status).toBe('done'); expect(calls().at(-1).text).toContain('first')
+  })
+  it('gives read-only tools only when the project allows it', async () => {
+    const p = db.saveProject({ name: 'P', notes: 'Uses Rust', canRead: false }); db.setProjectFolder(p.id, dir)
+    await send('a', { model: opus, projectId: p.id }); db.saveProject({ ...p, canRead: true }); await send('b', { model: opus, projectId: p.id })
+    const [a, b] = calls().map(c => c.args); expect(a[a.indexOf('--tools') + 1]).toBe(''); expect(b[b.indexOf('--tools') + 1]).toBe('Read,Glob,Grep'); expect(a[a.indexOf('--system-prompt') + 1]).toContain('Uses Rust')
+  })
+  it('keeps the partial answer when stopped', async () => {
+    const { conversationId: id } = await chat.send({ conversationId: null, projectId: null, text: 'SLOW', attachments: [], model: opus })
+    for (let i = 0; i < 200 && !events.some(e => e.type === 'delta'); i++) await new Promise(r => setTimeout(r, 20))
+    await expect(chat.send({ conversationId: id, projectId: null, text: 'x', attachments: [], model: opus })).rejects.toThrow('busy')
+    chat.stop(id); expect(await settled(id)).toMatchObject({ status: 'stopped', text: 'first part' })
+  })
+  it('says why it failed and keeps the question', async () => {
+    const { id, reply } = await send('FAIL', { model: opus }); expect(reply.error).toMatch(/^signed-out:/); expect(db.messages(id)[0]!.text).toBe('FAIL')
+  })
+  it('reports a missing program', async () => { s.claudePath = '/nowhere/claude'; expect((await send('x', { model: opus })).reply.error).toMatch(/^missing/) })
+})
+
+describe('models', () => {
+  it('never uses a blocked model', async () => {
+    s.router = { ...s.router, blocked: [opus, 'claude-code/sonnet', 'claude-code/haiku'] }; expect((await send('hi', { model: opus })).reply.model).toBe(small); expect(calls()).toHaveLength(0)
+    s.router.blocked.push(small); await expect(send('hi')).rejects.toThrow('no-model'); expect(db.conversations()).toHaveLength(1)
+  })
+  it('falls back once, and records it', async () => {
+    s.router = { ...s.router, blocked: ['claude-code/sonnet', 'claude-code/haiku'], priority: 'quality', fallback: small }
+    expect((await send('FAIL')).reply).toMatchObject({ status: 'done', model: small, text: 'café' }); expect(db.routes()[0]!.reasons).toEqual(['fallback'])
+  })
+  it('shows what Ollama said when it fails', async () => expect((await send('CRASH', { model: small })).reply.error).toContain('out of memory'))
+  it('hides embedding models and switched-off AIs', async () => { expect((await chat.models()).map(m => m.id)).toEqual([opus, 'claude-code/sonnet', 'claude-code/haiku', small]); s.integrations.ollama = false; expect(await chat.models()).toHaveLength(3) })
+  it('answers again with another model', async () => { const { id } = await send('hi', { model: small }); await chat.retry(id, opus); expect((await settled(id)).model).toBe(opus); expect(db.messages(id)).toHaveLength(2) })
+})
+
+describe('data', () => {
+  it('survives a restart and closes unfinished answers', () => {
+    const c = db.addConversation('T', null); db.addMessage({ conversationId: c.id, role: 'assistant', text: 'half', status: 'streaming' }); db.close(); db = new Database(join(dir, 'x.db'))
+    expect(db.messages(c.id)[0]).toMatchObject({ text: 'half', status: 'stopped' })
+  })
+  it('searches text literally', () => { const c = db.addConversation('100% wool', null); db.addConversation('other', null); expect(db.search('100%')).toEqual([c.id]); expect(db.search('_')).toEqual([]) })
+  it('deletes a conversation with its messages, and keeps those of a deleted project', () => {
+    const p = db.saveProject({ name: 'P', notes: '', canRead: false }), c = db.addConversation('T', p.id); db.addMessage({ conversationId: c.id, role: 'user', text: 'x', status: 'done' })
+    db.deleteProject(p.id); expect(db.conversation(c.id).projectId).toBeNull(); db.deleteConversation(c.id); expect(db.messages(c.id)).toEqual([])
+  })
+  it('refuses settings that are wrong or reserved', () => {
+    for (const bad of [{ claudePath: 'evil.exe' }, { ollamaUrl: 'file:///etc' }, { theme: { colors: { bg: 'url(x)' } } }, { router: { enabled: 1 } }, { nope: 1 }]) expect(() => checkPatch(bad as any)).toThrow()
+    expect(checkPatch({ language: 'fr' })).toEqual({ language: 'fr' })
+  })
+})
+
+describe('finding Claude on Windows', () => {
+  const find = (files: string[]) => findClaude(null, { PATH: 'C:/npm' }, ((f: string) => files.includes(f)) as typeof existsSync, true, 'C:/me')
+  it('takes the program, never the .cmd file', () => {
+    expect(find(['C:/npm/claude.cmd', 'C:/npm/node_modules/@anthropic-ai/claude-code/cli.js'])).toEqual({ command: 'node.exe', prefix: ['C:/npm/node_modules/@anthropic-ai/claude-code/cli.js'] })
+    expect(find(['C:/me/.local/bin/claude.exe'])!.command).toBe('C:/me/.local/bin/claude.exe'); expect(find(['C:/npm/claude.cmd'])).toBeNull()
+  })
+})

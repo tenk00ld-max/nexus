@@ -1,0 +1,82 @@
+import { randomUUID } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
+import type { Attachment, Conversation, Message, Project, RouteRecord } from '../shared/api.ts'
+
+/** Each entry brings the database from version n to n + 1. Never edit one that has shipped. */
+const MIGRATIONS = [`
+  create table settings (key text primary key, value text not null) strict;
+  create table projects (id text primary key, name text not null, notes text not null default '', folder text, can_read integer not null default 0, created_at integer not null) strict;
+  create table conversations (id text primary key, title text not null, project_id text references projects(id) on delete set null, pinned integer not null default 0,
+    claude_session text, claude_seen integer not null default 0, updated_at integer not null) strict;
+  create table messages (seq integer primary key autoincrement, id text unique not null, conversation_id text not null references conversations(id) on delete cascade,
+    role text not null, text text not null, attachments text not null default '[]', model text, status text not null, error text, created_at integer not null) strict;
+  create index messages_by_conversation on messages(conversation_id, seq);
+  create table routes (id integer primary key autoincrement, at integer not null, conversation_id text not null, model_id text not null, how text not null, task text not null, complexity real not null, reasons text not null) strict;
+`]
+
+type Row = Record<string, any>
+const toMessage = (r: Row): Message => ({ id: r.id, seq: r.seq, conversationId: r.conversation_id, role: r.role, text: r.text, attachments: JSON.parse(r.attachments), model: r.model, status: r.status, error: r.error, createdAt: r.created_at })
+const toConversation = (r: Row): Conversation => ({ id: r.id, title: r.title, projectId: r.project_id, pinned: !!r.pinned, updatedAt: r.updated_at })
+const toProject = (r: Row): Project => ({ id: r.id, name: r.name, notes: r.notes, folder: r.folder, canRead: !!r.can_read, createdAt: r.created_at })
+
+export class Database {
+  private db: DatabaseSync
+  constructor(file: string) {
+    this.db = new DatabaseSync(file)
+    this.db.exec('pragma journal_mode = wal; pragma foreign_keys = on; pragma secure_delete = on')
+    const at = (this.db.prepare('pragma user_version').get() as Row).user_version as number
+    if (at > MIGRATIONS.length) throw new Error('This data was written by a newer version of NEXUS.')
+    for (let v = at; v < MIGRATIONS.length; v++) this.db.exec(`begin; ${MIGRATIONS[v]} pragma user_version = ${v + 1}; commit`)
+    // An answer that was being written when the app closed is kept as it was.
+    this.db.exec("update messages set status = 'stopped' where status = 'streaming'")
+  }
+  private all(sql: string, ...a: any[]) { return this.db.prepare(sql).all(...a) as Row[] }
+  private one(sql: string, ...a: any[]) { return this.db.prepare(sql).get(...a) as Row | undefined }
+  private run(sql: string, ...a: any[]) { return this.db.prepare(sql).run(...a) }
+  close() { this.db.close() }
+
+  setting(key: string): unknown { const r = this.one('select value from settings where key = ?', key); return r && JSON.parse(r.value) }
+  saveSetting(key: string, value: unknown) { this.run('insert into settings values (?, ?) on conflict (key) do update set value = excluded.value', key, JSON.stringify(value)) }
+
+  conversations() { return this.all('select * from conversations order by pinned desc, updated_at desc').map(toConversation) }
+  conversation(id: string) { const r = this.one('select * from conversations where id = ?', id); if (!r) throw new Error('conversation-not-found'); return { ...toConversation(r), session: r.claude_session as string | null, seen: r.claude_seen as number } }
+  addConversation(title: string, projectId: string | null) { const id = randomUUID(); this.run('insert into conversations (id, title, project_id, updated_at) values (?, ?, ?, ?)', id, title, projectId, Date.now()); return this.conversation(id) }
+  editConversation(id: string, p: { title?: string; projectId?: string | null; pinned?: boolean }) {
+    const c = this.conversation(id)
+    this.run('update conversations set title = ?, project_id = ?, pinned = ? where id = ?', p.title?.trim().slice(0, 120) || c.title, p.projectId === undefined ? c.projectId : p.projectId, Number(p.pinned ?? c.pinned), id); return toConversation(this.one('select * from conversations where id = ?', id)!)
+  }
+  touch(id: string) { this.run('update conversations set updated_at = ? where id = ?', Date.now(), id) }
+  setSession(id: string, session: string | null, seen = 0) { this.run('update conversations set claude_session = ?, claude_seen = ? where id = ?', session, seen, id) }
+  deleteConversation(id: string) { this.run('delete from conversations where id = ?', id); this.run('delete from routes where conversation_id = ?', id) }
+  search(text: string) {
+    const like = `%${text.replace(/[\\%_]/g, '\\$&')}%`
+    return this.all("select distinct c.id from conversations c left join messages m on m.conversation_id = c.id where c.title like ? escape '\\' or m.text like ? escape '\\'", like, like).map(r => r.id as string)
+  }
+
+  messages(conversationId: string) { return this.all('select * from messages where conversation_id = ? order by seq', conversationId).map(toMessage) }
+  addMessage(m: { conversationId: string; role: Message['role']; text: string; attachments?: Attachment[]; model?: string | null; status: Message['status'] }) {
+    const id = randomUUID()
+    this.run('insert into messages (id, conversation_id, role, text, attachments, model, status, created_at) values (?, ?, ?, ?, ?, ?, ?, ?)', id, m.conversationId, m.role, m.text, JSON.stringify(m.attachments ?? []), m.model ?? null, m.status, Date.now())
+    return toMessage(this.one('select * from messages where id = ?', id)!)
+  }
+  saveMessage(m: Message) { this.run('update messages set text = ?, model = ?, status = ?, error = ? where id = ?', m.text, m.model, m.status, m.error, m.id) }
+  deleteMessage(id: string) { this.run('delete from messages where id = ?', id) }
+
+  projects() { return this.all('select * from projects order by name collate nocase').map(toProject) }
+  project(id: string) { const r = this.one('select * from projects where id = ?', id); if (!r) throw new Error('project-not-found'); return toProject(r) }
+  saveProject(p: { id?: string; name: string; notes: string; canRead: boolean }) {
+    const id = p.id ?? randomUUID(), name = p.name.trim().slice(0, 80); if (!name) throw new Error('name-required')
+    if (p.id) { this.project(id); this.run('update projects set name = ?, notes = ?, can_read = ? where id = ?', name, p.notes.slice(0, 20000), Number(p.canRead), id) }
+    else this.run('insert into projects (id, name, notes, can_read, created_at) values (?, ?, ?, ?, ?)', id, name, p.notes.slice(0, 20000), Number(p.canRead), Date.now())
+    return this.project(id)
+  }
+  setProjectFolder(id: string, folder: string | null) { this.run('update projects set folder = ? where id = ?', folder, id); return this.project(id) }
+  deleteProject(id: string) { this.run('delete from projects where id = ?', id) }
+
+  addRoute(r: Omit<RouteRecord, 'id' | 'at'>) { this.run('insert into routes (at, conversation_id, model_id, how, task, complexity, reasons) values (?, ?, ?, ?, ?, ?, ?)', Date.now(), r.conversationId, r.modelId, r.how, r.task, r.complexity, JSON.stringify(r.reasons)) }
+  routes(): RouteRecord[] { return this.all('select * from routes order by id desc limit 200').map(r => ({ id: r.id, at: r.at, conversationId: r.conversation_id, modelId: r.model_id, how: r.how, task: r.task, complexity: r.complexity, reasons: JSON.parse(r.reasons) })) }
+  clearRoutes() { this.run('delete from routes') }
+
+  dump() { return { conversations: this.conversations().map(c => ({ ...c, messages: this.messages(c.id) })), projects: this.projects(), routes: this.routes() } }
+  erase() { this.db.exec('delete from messages; delete from conversations; delete from projects; delete from routes; delete from settings; vacuum; pragma wal_checkpoint(truncate)') }
+}

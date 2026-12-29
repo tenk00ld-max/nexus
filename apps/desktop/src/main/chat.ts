@@ -1,0 +1,99 @@
+import { randomUUID } from 'node:crypto'
+import { allowed, localModelInstruction, personalityPrompt, route, DEFAULT_PERSONALITY, type Mode, type Model } from '@nexus/core'
+import type { Attachment, ChatEvent, Message, SendRequest, Settings } from '../shared/api.ts'
+import type { Database } from './db.ts'
+import { ProviderError, type Provider, type Turn } from './provider.ts'
+
+const turn = (m: Message): Turn => ({ role: m.role, text: m.text, attachments: m.attachments })
+const MIME = /^image\/(png|jpeg|gif|webp)$/
+export function checkAttachments(list: Attachment[]) {
+  if (!Array.isArray(list) || list.length > 20) throw new Error('too-many-files')
+  for (const a of list) {
+    if (typeof a.name !== 'string' || typeof a.data !== 'string') throw new Error('unreadable-file')
+    if (a.kind === 'image' ? !MIME.test(a.mime) || a.data.length > 7_000_000 : a.kind !== 'text' || a.data.length > 400_000) throw new Error('file-too-large')
+  }
+}
+
+export class Chat {
+  private running = new Map<string, AbortController>()
+  constructor(private db: Database, private providers: Provider[], private settings: () => Settings, private emit: (e: ChatEvent) => void) {}
+
+  /** Models of every AI that is switched on and answers, with the person's own ratings. */
+  async models(): Promise<Model[]> {
+    const s = this.settings(), lists = await Promise.all(this.providers.filter(p => s.integrations[p.id]).map(p => p.models().catch(() => [])))
+    return lists.flat().map(m => ({ ...m, ...s.modelEdits[m.id] }))
+  }
+  async preview(text: string, model: string | null, needsVision: boolean) { return route(text, await this.models(), { ...this.settings().router, manual: model, needsVision }) }
+
+  async send(r: SendRequest) {
+    const text = r.text.trim(); checkAttachments(r.attachments); if (!text && !r.attachments.length) throw new Error('empty')
+    if (r.conversationId && this.running.has(r.conversationId)) throw new Error('busy')
+    const chosen = await this.preview(text, r.model, r.attachments.some(a => a.kind === 'image')); if (!chosen) throw new Error('no-model')
+    const c = r.conversationId ? this.db.conversation(r.conversationId) : this.db.addConversation((text || r.attachments[0]!.name).replace(/\s+/g, ' ').slice(0, 60), r.projectId)
+    const asked = this.db.addMessage({ conversationId: c.id, role: 'user', text, attachments: r.attachments, status: 'done' })
+    this.emit({ type: 'message', message: asked }); void this.answer(c.id, asked, chosen)
+    return { conversationId: c.id }
+  }
+  async retry(conversationId: string, model: string | null) {
+    if (this.running.has(conversationId)) throw new Error('busy')
+    const all = this.db.messages(conversationId), asked = all.findLast(m => m.role === 'user'); if (!asked) throw new Error('empty')
+    const chosen = await this.preview(asked.text, model, asked.attachments.some(a => a.kind === 'image')); if (!chosen) throw new Error('no-model')
+    for (const m of all) if (m.seq > asked.seq) this.db.deleteMessage(m.id)
+    this.db.setSession(conversationId, null); void this.answer(conversationId, asked, chosen)
+  }
+  stop(id: string) { this.running.get(id)?.abort() }
+  stopAll() { for (const c of this.running.values()) c.abort() }
+
+  private async answer(id: string, asked: Message, chosen: NonNullable<Awaited<ReturnType<Chat['preview']>>>) {
+    const control = new AbortController(); this.running.set(id, control)
+    const reply = this.db.addMessage({ conversationId: id, role: 'assistant', text: '', model: chosen.model.id, status: 'streaming' })
+    const record = (m: Model, reasons: string[]) => this.db.addRoute({ conversationId: id, modelId: m.id, how: chosen.how, task: chosen.classification.task, complexity: chosen.classification.complexity, reasons })
+    record(chosen.model, chosen.reasons); this.emit({ type: 'message', message: reply })
+    let saved = Date.now()
+    const onText = (text: string) => {
+      reply.text += text; this.emit({ type: 'delta', conversationId: id, messageId: reply.id, text })
+      if (Date.now() - saved > 1000) { saved = Date.now(); this.db.saveMessage(reply) }
+    }
+    try {
+      try { await this.ask(id, asked, reply, chosen.model, control.signal, onText) }
+      catch (e) {
+        // Another model may take over only if nothing was shown yet and the person did not pick this one.
+        const s = this.settings(), spare = chosen.how !== 'manual' && !reply.text && !control.signal.aborted
+          ? allowed(await this.models(), s.router.blocked).find(m => m.id === s.router.fallback && m.id !== chosen.model.id && (m.vision || !asked.attachments.some(a => a.kind === 'image'))) : undefined
+        if (!spare) throw e
+        reply.model = spare.id; record(spare, ['fallback']); this.emit({ type: 'message', message: { ...reply } })
+        await this.ask(id, asked, reply, spare, control.signal, onText)
+      }
+      reply.status = control.signal.aborted ? 'stopped' : 'done'
+    } catch (e) {
+      reply.status = 'error'; reply.error = e instanceof ProviderError ? `${e.code}:${e.detail}` : `failed:${(e as Error).message}`
+    }
+    this.running.delete(id)
+    try { this.db.conversation(id) } catch { return } // deleted while it was answering
+    if (reply.status !== 'done') this.db.setSession(id, null)
+    this.db.saveMessage(reply); this.db.touch(id)
+    this.emit({ type: 'message', message: { ...reply } }); const { session: _, seen: __, ...conversation } = this.db.conversation(id); this.emit({ type: 'conversation', conversation })
+  }
+
+  private async ask(id: string, asked: Message, reply: Message, model: Model, signal: AbortSignal, onText: (t: string) => void) {
+    const s = this.settings(); if (s.router.blocked.includes(model.id)) throw new ProviderError('failed', 'blocked')
+    const provider = this.providers.find(p => p.id === model.provider)!, c = this.db.conversation(id), project = c.projectId ? this.db.project(c.projectId) : null
+    const personality = s.personalities.find(p => p.id === s.personalityId) ?? DEFAULT_PERSONALITY
+    const system = personalityPrompt(personality) + (s.person.name ? `\nThe person is called ${s.person.name}.` : '') + (project ? `\n\nCurrent project: ${project.name}\n${project.notes}` : '')
+    const past = this.db.messages(id).filter(m => m.seq < asked.seq && m.text), base = { model: model.ref, system, message: turn(asked), signal, onText }
+    if (model.provider !== 'claude-code') return provider.chat({ ...base, history: past.map(turn) })
+    const folder = project?.canRead ? project.folder : null, onUsage = (usage: import('../shared/api.ts').PlanUsage[]) => this.emit({ type: 'usage', usage })
+    const start = async () => { const session = randomUUID(); await provider.chat({ ...base, folder, onUsage, history: past.map(turn), session: { id: session, resume: false } }); this.db.setSession(id, session, reply.seq) }
+    if (!c.session) return start()
+    try { await provider.chat({ ...base, folder, onUsage, history: past.filter(m => m.seq > c.seen).map(turn), session: { id: c.session, resume: true } }); this.db.setSession(id, c.session, reply.seq) }
+    catch (e) { if (e instanceof ProviderError && e.code === 'session-lost') return start(); throw e }
+  }
+
+  /** Prompt OP's optional third engine. Only ever talks to the local model. */
+  async optimizeLocally(text: string, mode: Mode) {
+    const s = this.settings(), local = this.providers.find(p => p.id === 'ollama')!, models = s.integrations.ollama ? await local.models() : []
+    const m = models.find(x => x.id === s.promptOp.localModel) ?? models[0]; if (!m) throw new Error('no-local-model')
+    let out = ''; await local.chat({ model: m.ref, system: 'You rewrite prompts. You never answer them.', history: [], message: { role: 'user', text: localModelInstruction(text, mode), attachments: [] }, signal: AbortSignal.timeout(120_000), onText: t => { out += t } })
+    out = out.replace(/<think>[\s\S]*?<\/think>/g, '').replace(/^\s*<prompt>|<\/prompt>\s*$/g, '').trim(); if (!out) throw new Error('no-local-model'); return out
+  }
+}
