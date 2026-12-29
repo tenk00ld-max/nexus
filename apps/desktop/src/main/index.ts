@@ -2,13 +2,19 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, type OpenDialogOptions } from 'electron'
+import updater from 'electron-updater'
 import { parseTheme } from '@nexus/core'
 import { METHODS, type ChatEvent, type NexusApi, type Settings } from '../shared/api.ts'
 import { Chat } from './chat.ts'
 import { claudeCode } from './claude-code.ts'
 import { Database } from './db.ts'
 import { ollama } from './ollama.ts'
-import { checkPatch, defaults } from './settings.ts'
+import { checkPatch, defaults, revive } from './settings.ts'
+import { fetchSkin } from './skins.ts'
+import { Updates } from './updates.ts'
+
+/** "owner/name", written in by the build. Empty when the app was built without one. */
+declare const __REPOSITORY__: string
 
 let win: BrowserWindow | null = null
 const page = join(import.meta.dirname, '../renderer/index.html'), devUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
@@ -17,10 +23,12 @@ const ours = (url: string) => devUrl ? url.startsWith(devUrl) : url.split(/[?#]/
 function start() {
   const folder = app.getPath('userData'), emptyFolder = join(folder, 'chat'); mkdirSync(emptyFolder, { recursive: true })
   const db = new Database(join(folder, 'nexus.db'))
-  const read = (): Settings => { const s = defaults(app.getLocale().startsWith('fr') ? 'fr' : 'en') as any; for (const k of Object.keys(s)) { const v = db.setting(k); if (v !== undefined) s[k] = v } return s }
+  const read = (): Settings => { const s = defaults(app.getLocale().startsWith('fr') ? 'fr' : 'en') as any; for (const k of Object.keys(s)) { const v = db.setting(k); if (v !== undefined) s[k] = v } return revive(s) }
   let settings = read()
   const save = (patch: Partial<Settings>) => { for (const [k, v] of Object.entries(patch)) db.saveSetting(k, v); return settings = { ...settings, ...patch } }
   const emit = (e: ChatEvent) => win?.webContents.send('nexus:event', e)
+  const updates = new Updates(updater.autoUpdater, app.isPackaged ? __REPOSITORY__ : '', update => emit({ type: 'update', update }))
+  const bar = () => { const c = settings.theme.colors; return { color: '#00000000', symbolColor: c.text, height: 44 } }
   const providers = [claudeCode({ path: () => settings.claudePath, emptyFolder }), ollama(() => settings.ollamaUrl)]
   const chat = new Chat(db, providers, () => settings, emit), fr = () => settings.language === 'fr'
   const open = async (o: OpenDialogOptions) => (await dialog.showOpenDialog(win!, o)).filePaths[0]
@@ -29,7 +37,7 @@ function start() {
 
   const api: NexusApi = {
     settings: () => settings,
-    saveSettings: p => save(checkPatch(p)),
+    saveSettings: p => { const s = save(checkPatch(p)); if (p.theme) win?.setTitleBarOverlay?.(bar()); return s },
     async pickClaude() { const f = await open({ properties: ['openFile'], filters: process.platform === 'win32' ? [{ name: 'Claude Code', extensions: ['exe', 'cmd'] }] : [] }); return f ? save({ claudePath: f }) : settings },
     forgetClaude: () => save({ claudePath: null }),
     status: () => Promise.all(providers.map(p => settings.integrations[p.id] ? p.status() : { id: p.id, state: 'off' as const, detail: '', version: null })),
@@ -47,6 +55,7 @@ function start() {
     async importTheme() { const f = await open({ properties: ['openFile'], filters: [{ name: 'NEXUS', extensions: ['json'] }] }); return f ? parseTheme(JSON.parse(readFileSync(f, 'utf8'))) : null },
     exportData: () => write('nexus-data.json', { app: 'NEXUS', version: app.getVersion(), ...db.dump(), settings }),
     async eraseData() { if (!await sure(fr() ? 'Effacer toutes les conversations, tous les projets et tous les réglages de ce PC ? C’est définitif.' : 'Erase every conversation, project and setting on this PC? This cannot be undone.', fr() ? 'Tout effacer' : 'Erase everything')) return false; chat.stopAll(); db.erase(); settings = read(); return true },
+    fetchSkin: p => fetchSkin(String(p)), updateState: () => updates.state, checkForUpdate: () => updates.check(), installUpdate: () => updates.install(),
     about: () => ({ version: app.getVersion(), dataFolder: folder })
   }
   ipcMain.handle('nexus', async (e, method: keyof NexusApi, args: unknown[]) => {
@@ -56,8 +65,8 @@ function start() {
   app.on('before-quit', () => chat.stopAll())
 
   session.defaultSession.setPermissionRequestHandler((_w, p, ok) => ok(p === 'clipboard-sanitized-write'))
-  win = new BrowserWindow({ width: 1320, height: 860, minWidth: 420, minHeight: 520, show: false, backgroundColor: settings.theme.colors.bg, title: 'NEXUS', icon: join(import.meta.dirname, '../../build/icon.png'), webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false } })
-  win.once('ready-to-show', () => win?.show())
+  win = new BrowserWindow({ width: 1320, height: 860, minWidth: 420, minHeight: 520, show: false, backgroundColor: settings.theme.colors.bg, title: 'NEXUS', titleBarStyle: 'hidden', titleBarOverlay: bar(), icon: join(import.meta.dirname, '../../build/icon.png'), webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false } })
+  win.once('ready-to-show', () => { win?.show(); if (settings.checkUpdates) void updates.check() })
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//i.test(url)) void shell.openExternal(url); return { action: 'deny' } })
   win.webContents.on('will-navigate', (e, url) => { if (!ours(url)) e.preventDefault() })
   win.on('closed', () => { win = null })

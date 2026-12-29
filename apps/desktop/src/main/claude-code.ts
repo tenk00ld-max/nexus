@@ -49,7 +49,8 @@ export function claudeCode(o: { path: () => string | null; emptyFolder: string }
         if (v.code) return { ...base, state: 'error', detail: v.out.slice(0, 300) }
         const version = /[\d.]+/.exec(v.out)?.[0] ?? null
         // Older versions have no such command: then the first message tells.
-        return { ...base, version, state: /"loggedIn":\s*false/.test(auth.out) ? 'signed-out' : 'ready' }
+        const plan = /"subscriptionType":\s*"([A-Za-z0-9 _-]{1,30})"/.exec(auth.out)?.[1] ?? null
+        return { ...base, version, plan, state: /"loggedIn":\s*false/.test(auth.out) ? 'signed-out' : 'ready' }
       } catch (e) { return { ...base, state: 'missing', detail: e instanceof ProviderError ? e.detail : String(e) } }
     },
     models: async () => CLAUDE_MODELS,

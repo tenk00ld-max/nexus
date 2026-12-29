@@ -34,7 +34,7 @@ export const Page = ({ title, intro, action, children }: { title: string; intro?
   <div className="h-full overflow-y-auto"><div className="mx-auto max-w-[62rem] px-6 pt-10 pb-20 min-[900px]:px-12"><header className="mb-8 flex flex-wrap items-end justify-between gap-4"><div><h1 className="title text-[2.1rem]">{title}</h1>{intro && <p className="mt-2 max-w-[62ch] text-muted">{intro}</p>}</div>{action}</header>{children}</div></div>
 
 export const Mark = ({ size = 28, thinking = false }: { size?: number; thinking?: boolean }) =>
-  <svg viewBox={MARK_VIEWBOX} width={size} height={size} aria-hidden className={`shrink-0 ${thinking ? 'thinking' : ''}`}><path className="ring" fill="var(--accent)" fillRule="evenodd" d={MARK.ring} /><path fill="var(--glow)" stroke="var(--panel)" strokeWidth="1.6" paintOrder="stroke" d={MARK.disk} /></svg>
+  <svg viewBox={MARK_VIEWBOX} width={size} height={size} aria-hidden className={`mark shrink-0 ${thinking ? 'thinking' : ''}`}><path className="ring" fill="var(--accent)" fillRule="evenodd" d={MARK.ring} /><path fill="var(--glow)" stroke="var(--panel)" strokeWidth="1.6" paintOrder="stroke" d={MARK.disk} /></svg>
 export function Hole({ className }: { className?: string }) {
   const ref = useRef<HTMLCanvasElement>(null), { colors, animations } = useNexus(s => s.settings.theme)
   useEffect(() => { const h = mountBlackHole(ref.current!, { accent: colors.accent, glow: colors.glow, animate: animations, zoom: 0.92, maxPixels: 420_000 }); return () => h.destroy() }, [colors.accent, colors.glow, animations])

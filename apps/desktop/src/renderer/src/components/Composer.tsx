@@ -35,8 +35,8 @@ export function Composer({ busy }: { busy: boolean }) {
     } catch (e) { fail(e) } finally { setWorking(false); box.current?.focus() }
   }
   const changed = d.original !== null && d.original.trim() !== d.text.trim()
-  return <div className="mx-auto w-full max-w-[50rem] px-4 pb-5">
-    <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+  return <div className="mx-auto w-full max-w-(--chat-width) px-4 pb-5">
+    <div data-perch className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2">
       <div className="flex items-center rounded-ctl border border-line bg-surface">
         <button type="button" title={t('optimize')} disabled={!d.text.trim() || working} onClick={() => improve(mode)} className="flex items-center gap-2 px-3 py-1.5 text-[0.93rem] font-medium transition-colors enabled:hover:text-glow"><Sparkle size={15} className="text-accent" />{working ? t('optimizing') : 'Prompt OP'}</button>
         <select aria-label={t('mode')} value={mode} onChange={e => { const m = e.target.value as Mode; if (d.original !== null) void improve(m); else void save({ promptOp: { ...settings.promptOp, mode: m } }) }} className="bare border-l border-line bg-transparent py-1.5 pr-2 pl-2.5 text-[0.9rem] text-muted hover:text-text">{MODES.map(m => <option key={m} value={m}>{t(m)}</option>)}</select>
@@ -53,7 +53,7 @@ export function Composer({ busy }: { busy: boolean }) {
       {report.ambiguities.length > 0 && <ul className="mt-1 flex flex-wrap gap-x-4 text-muted">{report.ambiguities.map((a, i) => <li key={i}>{t(`a.${a.id}` as Key)}{a.excerpt && <span className="text-glow"> {a.excerpt}</span>}</li>)}</ul>}
       {showOriginal && <p className="mt-2 max-h-40 overflow-y-auto border-t border-line pt-2 whitespace-pre-wrap text-muted select-text">{d.original}</p>}
     </div>}
-    <div className="rounded-card border border-line bg-surface transition-colors focus-within:border-accent/60">
+    <div className="composer rounded-card border border-line bg-surface transition-[border-color,box-shadow] duration-300 focus-within:border-accent/60">
       {d.attachments.length > 0 && <ul className="flex flex-wrap gap-2 px-3 pt-3">{d.attachments.map((a, i) => <li key={i} className="flex items-center gap-2 rounded-ctl border border-line py-1 pr-1 pl-2 text-[0.9rem]">{a.kind === 'image' ? <img alt="" src={`data:${a.mime};base64,${a.data}`} className="size-7 rounded object-cover" /> : <FileText size={15} className="text-muted" />}<span className="max-w-44 truncate">{a.name}</span><Icon label={`${t('detach')} ${a.name}`} className="size-6!" onClick={() => setDraft({ attachments: d.attachments.filter((_, j) => j !== i) })}><X size={13} /></Icon></li>)}</ul>}
       <div className="flex items-end gap-2 p-2">
         <Icon label={t('attach')} className="size-9!" onClick={() => file.current!.click()}><Paperclip size={18} /></Icon><input ref={file} type="file" multiple hidden onChange={e => { void addFiles([...e.target.files!], d.attachments); e.target.value = '' }} />

@@ -9,7 +9,9 @@ import { Chat } from '../src/main/chat.ts'
 import { claudeCode, findClaude } from '../src/main/claude-code.ts'
 import { Database } from '../src/main/db.ts'
 import { ollama } from '../src/main/ollama.ts'
-import { checkPatch, defaults } from '../src/main/settings.ts'
+import { checkPatch, defaults, revive } from '../src/main/settings.ts'
+import { fetchSkin } from '../src/main/skins.ts'
+import { Updates, type Updater } from '../src/main/updates.ts'
 
 let dir: string, db: Database, s: Settings, events: ChatEvent[], chat: Chat, server: Server, asked: any[]
 const calls = () => existsSync(join(dir, 'log')) ? readFileSync(join(dir, 'log'), 'utf8').trim().split('\n').map(l => JSON.parse(l)) : []
@@ -107,4 +109,29 @@ describe('finding Claude on Windows', () => {
     expect(find(['C:/npm/claude.cmd', 'C:/npm/node_modules/@anthropic-ai/claude-code/cli.js'])).toEqual({ command: 'node.exe', prefix: ['C:/npm/node_modules/@anthropic-ai/claude-code/cli.js'] })
     expect(find(['C:/me/.local/bin/claude.exe'])!.command).toBe('C:/me/.local/bin/claude.exe'); expect(find(['C:/npm/claude.cmd'])).toBeNull()
   })
+})
+
+describe('Minecraft skins', () => {
+  const png = Buffer.from('89504e470d0a1a0a00', 'hex'), id = 'a'.repeat(32)
+  const mojang = (url: string, status = 200) => (async (u: string) => u.includes('api.mojang') ? new Response(status === 200 ? JSON.stringify({ id }) : null, { status }) : u.includes('sessionserver') ? Response.json({ properties: [{ name: 'textures', value: Buffer.from(JSON.stringify({ textures: { SKIN: { url } } })).toString('base64') }] }) : new Response(png)) as unknown as typeof fetch
+  it('follows the account to its picture', async () => expect(await fetchSkin(' Notch ', mojang('http://textures.minecraft.net/texture/abc'))).toBe(`data:image/png;base64,${png.toString('base64')}`))
+  it('says what went wrong', async () => {
+    await expect(fetchSkin('../x', mojang(''))).rejects.toThrow('bad-player'); await expect(fetchSkin('nobody_', mojang('', 404))).rejects.toThrow('no-player')
+    await expect(fetchSkin('Notch', mojang('https://evil.example/x.png'))).rejects.toThrow('no-skin'); await expect(fetchSkin('Notch', (async () => { throw new Error() }) as unknown as typeof fetch)).rejects.toThrow('skin-offline')
+  })
+})
+
+describe('updates', () => {
+  const make = (repo: string) => { const on: Record<string, (x?: any) => void> = {}, done: string[] = []; const u: Updater = { autoDownload: true, autoInstallOnAppQuit: false, setFeedURL: o => done.push(`${o.owner}/${o.repo}`), on: (e, f) => { on[e] = f }, checkForUpdates: async () => { done.push('check') }, downloadUpdate: async () => { done.push('download') }, quitAndInstall: () => { done.push('install') } }; return { on, done, u, x: new Updates(u, repo, () => {}) } }
+  it('asks nobody without a repository', async () => { const { x, done } = make(''); await x.check(); expect(done).toEqual([]); expect(x.state.state).toBe('unset') })
+  it('checks, then downloads and installs only when asked', async () => {
+    const { x, on, done, u } = make('me/nexus'); expect(u.autoDownload).toBe(false); await x.check(); on['update-available']!({ version: '0.3.0' }); expect(done).toEqual(['me/nexus', 'check']); expect(x.state).toMatchObject({ state: 'available', version: '0.3.0' })
+    await x.install(); on['update-downloaded']!(); expect(done).not.toContain('install'); await x.install(); expect(done.slice(2)).toEqual(['download', 'install'])
+  })
+  it('reports a failure in one line', () => { const { x, on } = make('me/nexus'); on.error!(new Error('404\nstack')); expect(x.state).toMatchObject({ state: 'error', detail: '404' }) })
+})
+
+it('opens settings saved by an older version', () => {
+  const old = { ...defaults('fr') } as any, { backdrop: _, ...t } = old.theme; old.theme = t; old.themes = [t]
+  const s = revive(old); expect(s.theme.backdrop).toBe('stars'); expect(s.themes.length).toBeGreaterThan(5); expect(revive(s).themes).toHaveLength(s.themes.length)
 })

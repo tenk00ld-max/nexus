@@ -58,8 +58,21 @@ try {
     assert.ok(!(await p.getByRole('combobox', { name: 'Model' }).innerText()).includes('Opus'))
   })
   await step('changes and saves a theme', async () => {
-    await go('Settings'); await p.getByRole('tab', { name: 'Studio' }).click(); await shot('studio'); await p.getByRole('button', { name: 'Daylight' }).first().click(); await p.waitForTimeout(300); await shot('studio-light')
+    await go('Settings'); await p.getByRole('tab', { name: 'Studio' }).click(); await shot('studio'); await p.getByRole('button', { name: 'Daylight', exact: true }).click(); await p.waitForTimeout(300); await shot('studio-light')
     assert.equal(await p.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(242, 242, 242)'); await go('Workspace'); await p.getByRole('button', { name: 'New conversation' }).click(); await p.waitForTimeout(900); await shot('empty-light')
+  })
+  await step('shows the plan, and mixes a readable theme', async () => {
+    await p.getByRole('button', { name: 'You, Max' }).click(); await p.getByRole('tab', { name: 'Studio' }).click(); await p.getByRole('button', { name: 'Surprise me' }).click(); await p.waitForTimeout(300); await shot('mix'); assert.equal(await p.getByText('may be hard to read').count(), 0)
+    await p.getByRole('button', { name: 'Second colour #4C9DFF' }).click(); await p.waitForTimeout(150); assert.equal(await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--secondary')), '#4C9DFF')
+    for (const n of ['Nebula', 'Deep field']) { await p.getByRole('button', { name: n, exact: true }).click(); await go('Workspace'); await p.getByRole('button', { name: /^Write a TypeScript/ }).first().click(); await p.waitForTimeout(700); await shot(n); await go('Settings'); await p.getByRole('tab', { name: 'Studio' }).click() } await p.getByRole('button', { name: 'Daylight', exact: true }).click()
+  })
+  await step('the buddy acts, wears a skin file and can be switched off', async () => {
+    await p.getByRole('tab', { name: 'Buddy' }).click(); const act = () => p.locator('[data-act]').getAttribute('data-act'); for (let i = 0; i < 60 && await act() === 'fall'; i++) await p.waitForTimeout(100)
+    await p.getByRole('button', { name: 'Write', exact: true }).click(); await p.waitForFunction(() => document.querySelector('[data-act]').dataset.act === 'write'); await p.waitForTimeout(600); await shot('buddy')
+    const png = Buffer.from(await p.evaluate(() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); g.fillStyle = '#3a6'; g.fillRect(0, 0, 64, 64); return c.toDataURL().split(',')[1] }), 'base64')
+    await p.locator('input[type=file]').setInputFiles({ name: 's.png', mimeType: 'image/png', buffer: png }); await p.getByRole('button', { name: 'Back to the NEXUS suit' }).click()
+    await p.locator('input[type=file]').setInputFiles({ name: 's.png', mimeType: 'image/png', buffer: Buffer.from('no') }); await p.getByText('not a Minecraft skin').waitFor(); await p.getByRole('button', { name: 'Close' }).click()
+    await p.locator('label', { hasText: 'Show my buddy' }).click(); assert.equal(await p.locator('[data-act]').count(), 0); await p.locator('label', { hasText: 'Show my buddy' }).click(); await p.locator('[data-act]').waitFor({ state: 'attached' })
   })
   await step('names what is not built yet', async () => { await go('Emerald'); await p.getByText('This part is not built yet').waitFor() })
   await step('the window cannot reach Node or the web', async () => {

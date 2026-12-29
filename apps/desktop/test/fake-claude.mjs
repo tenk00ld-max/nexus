@@ -3,7 +3,7 @@
 import { appendFileSync, readFileSync } from 'node:fs'
 const a = process.argv.slice(2), opt = n => a[a.indexOf(n) + 1], say = o => console.log(JSON.stringify(o))
 if (a[0] === '--version') { console.log('9.9.9 (Claude Code)'); process.exit() }
-if (a[0] === 'auth') { console.log('{ "loggedIn": true }'); process.exit() }
+if (a[0] === 'auth') { console.log('{ "loggedIn": true, "subscriptionType": "max" }'); process.exit() }
 const text = JSON.parse(readFileSync(0, 'utf8')).message.content.at(-1).text
 const said = text.split('</earlier_conversation>').pop() // only what is new steers it
 if (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, JSON.stringify({ args: a, text }) + '\n')

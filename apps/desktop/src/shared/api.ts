@@ -22,9 +22,14 @@ export interface Settings {
   integrations: Record<ProviderId, boolean>
   ollamaUrl: string
   claudePath: string | null
+  /** Claude plan shown next to the name. `auto` shows what Claude Code reports. */
+  plan: 'auto' | 'none' | 'Free' | 'Pro' | 'Max' | 'Ultra'
+  buddy: { enabled: boolean; /** Minecraft account the skin came from. */ player: string; /** PNG as a data URL, null for the NEXUS suit. */ skin: string | null; height: number; sleepAfter: number }
+  checkUpdates: boolean
 }
+export interface UpdateState { state: 'unset' | 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'error'; version: string | null; percent: number; detail: string }
 export type ProviderState = 'off' | 'ready' | 'missing' | 'signed-out' | 'error'
-export interface ProviderStatus { id: ProviderId; state: ProviderState; detail: string; version: string | null }
+export interface ProviderStatus { id: ProviderId; state: ProviderState; detail: string; version: string | null; /** Plan reported by Claude Code, if any. */ plan?: string | null }
 /** Share of the Claude plan already used, as Claude Code reports it. */
 export interface PlanUsage { window: string; used: number; resetsAt: number }
 
@@ -33,6 +38,7 @@ export type ChatEvent =
   | { type: 'delta'; conversationId: string; messageId: string; text: string }
   | { type: 'conversation'; conversation: Conversation }
   | { type: 'usage'; usage: PlanUsage[] }
+  | { type: 'update'; update: UpdateState }
 
 export interface SendRequest { conversationId: string | null; projectId: string | null; text: string; attachments: Attachment[]; model: string | null }
 
@@ -64,8 +70,12 @@ export interface NexusApi {
   importTheme(): Promise<Theme | null>
   exportData(): Promise<boolean>
   eraseData(): Promise<boolean>
+  fetchSkin(player: string): Promise<string>
+  updateState(): UpdateState
+  checkForUpdate(): Promise<void>
+  installUpdate(): Promise<void>
   about(): { version: string; dataFolder: string }
 }
-export const METHODS: (keyof NexusApi)[] = ['settings', 'saveSettings', 'pickClaude', 'forgetClaude', 'status', 'models', 'conversations', 'searchConversations', 'messages', 'editConversation', 'deleteConversation', 'send', 'retry', 'stop', 'previewRoute', 'routes', 'clearRoutes', 'optimizeLocally', 'projects', 'saveProject', 'pickProjectFolder', 'forgetProjectFolder', 'deleteProject', 'exportTheme', 'importTheme', 'exportData', 'eraseData', 'about']
+export const METHODS: (keyof NexusApi)[] = ['settings', 'saveSettings', 'pickClaude', 'forgetClaude', 'status', 'models', 'conversations', 'searchConversations', 'messages', 'editConversation', 'deleteConversation', 'send', 'retry', 'stop', 'previewRoute', 'routes', 'clearRoutes', 'optimizeLocally', 'projects', 'saveProject', 'pickProjectFolder', 'forgetProjectFolder', 'deleteProject', 'exportTheme', 'importTheme', 'exportData', 'eraseData', 'fetchSkin', 'updateState', 'checkForUpdate', 'installUpdate', 'about']
 /** The same methods seen from the window: every call is asynchronous. */
 export type RemoteApi = { [K in keyof NexusApi]: (...a: Parameters<NexusApi[K]>) => Promise<Awaited<ReturnType<NexusApi[K]>>> } & { onEvent(f: (e: ChatEvent) => void): () => void }

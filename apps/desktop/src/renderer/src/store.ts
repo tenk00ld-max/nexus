@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import type { Attachment, Conversation, Message, PlanUsage, Project, ProviderStatus, RemoteApi, Settings } from '../../shared/api.ts'
+import type { Attachment, Conversation, Message, PlanUsage, Project, ProviderStatus, RemoteApi, Settings, UpdateState } from '../../shared/api.ts'
+import type { Mood } from '@nexus/buddy'
 import type { Model } from '@nexus/core'
 
 declare global { interface Window { nexus: RemoteApi } }
@@ -12,9 +13,11 @@ interface State {
   ready: boolean; view: View; settings: Settings; models: Model[]; status: ProviderStatus[] | null; usage: PlanUsage[]
   conversations: Conversation[]; projects: Project[]; active: string | null; projectId: string | null; messages: Message[]
   /** One unsent message per conversation; '' is the new one. */
-  drafts: Record<string, Draft>; pickedModel: string | null; notice: string | null
+  drafts: Record<string, Draft>; pickedModel: string | null; notice: string | null; update: UpdateState | null
+  /** What the buddy acts out. */
+  mood: Mood
 }
-export const useNexus = create<State>(() => ({ ready: false, view: 'workspace', settings: null as unknown as Settings, models: [], status: null, usage: [], conversations: [], projects: [], active: null, projectId: null, messages: [], drafts: {}, pickedModel: null, notice: null }))
+export const useNexus = create<State>(() => ({ ready: false, view: 'workspace', settings: null as unknown as Settings, models: [], status: null, usage: [], conversations: [], projects: [], active: null, projectId: null, messages: [], drafts: {}, pickedModel: null, notice: null, update: null, mood: 'free' }))
 const { setState: set, getState: get } = useNexus
 
 export const fail = (e: unknown) => set({ notice: (e as Error).message })
@@ -30,7 +33,7 @@ export async function save(patch: Partial<Omit<Settings, 'claudePath'>>) {
 }
 export async function load() {
   const [settings, conversations, projects] = await Promise.all([api.settings(), api.conversations(), api.projects()])
-  set({ settings, conversations, projects, ready: true }); void refreshAIs()
+  set({ settings, conversations, projects, ready: true, update: await api.updateState() }); void refreshAIs()
 }
 export async function open(id: string | null, projectId: string | null = null) {
   set({ active: id, view: 'workspace', messages: [], projectId: id ? get().conversations.find(c => c.id === id)?.projectId ?? null : projectId })
@@ -51,7 +54,10 @@ function chime() {
 }
 api.onEvent(e => {
   const s = get()
+  // The buddy follows whichever answer is moving, on screen or not.
+  if (e.type === 'delta') { if (s.mood !== 'write') set({ mood: 'write' }) } else if (e.type === 'message' && e.message.role === 'assistant') set({ mood: ({ streaming: e.message.text ? 'write' : 'think', done: 'happy', error: 'sad', stopped: 'free' } as const)[e.message.status] })
   if (e.type === 'usage') set({ usage: e.usage })
+  else if (e.type === 'update') set({ update: e.update })
   else if (e.type === 'conversation') { set({ conversations: [e.conversation, ...s.conversations.filter(c => c.id !== e.conversation.id)].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt) }); if (s.settings.theme.sounds) chime() }
   else if (e.type === 'delta') { if (e.conversationId === s.active) set({ messages: s.messages.map(m => m.id === e.messageId ? { ...m, text: m.text + e.text } : m) }) }
   else if (e.message.conversationId === s.active) set({ messages: s.messages.some(m => m.id === e.message.id) ? s.messages.map(m => m.id === e.message.id ? e.message : m) : [...(e.message.role === 'assistant' ? s.messages.slice(0, s.messages.findLastIndex(m => m.role === 'user') + 1) : s.messages), e.message] }) // a new answer takes the place of the last one

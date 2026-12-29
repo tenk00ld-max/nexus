@@ -6,16 +6,20 @@
 @import '@fontsource/atkinson-hyperlegible/700.css';
 
 @theme inline {
-  --color-bg: var(--bg); --color-panel: var(--panel); --color-surface: var(--surface); --color-accent: var(--accent); --color-glow: var(--glow);
+  --color-bg: var(--bg); --color-panel: var(--panel); --color-surface: var(--surface); --color-accent: var(--accent); --color-glow: var(--glow); --color-secondary: var(--secondary); --color-on-secondary: var(--on-secondary);
   --color-text: var(--text); --color-muted: var(--muted); --color-on-accent: var(--on-accent); --color-line: var(--line);
   --font-sans: var(--font); --font-mono: 'JetBrains Mono Variable', monospace;
   --radius-card: var(--radius); --radius-ctl: calc(var(--radius) * 0.7);
   --spacing: calc(0.25rem * var(--gap));
 }
-:root { --line: color-mix(in srgb, var(--text) 9%, transparent); --out: cubic-bezier(0.2, 0.8, 0.2, 1) }
+:root { --line: color-mix(in srgb, var(--text) var(--line-strength, 9%), transparent); --out: cubic-bezier(0.2, 0.8, 0.2, 1) }
 html { font-size: var(--text-size) }
-body { margin: 0; height: 100vh; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--font); line-height: 1.55; user-select: none; -webkit-font-smoothing: antialiased }
+body { margin: 0; height: 100vh; overflow: hidden; background: var(--bg); isolation: isolate; color: var(--text); font-family: var(--font); line-height: 1.55; user-select: none; -webkit-font-smoothing: antialiased }
 #root { height: 100% }
+/* The window has no title bar of its own: the top of the app moves it. */
+.drag { -webkit-app-region: drag } .drag > *, .drag a, .drag button, .drag select, .drag input { -webkit-app-region: no-drag }
+.chrome { padding-right: calc(0.75rem + 100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)) }
+.right-bar .chrome { padding-right: 0.75rem } .right-bar nav { padding-top: calc(env(titlebar-area-height, 0px) + 0.6rem) }
 button, [role='button'], select { cursor: pointer }
 button:disabled { cursor: not-allowed; opacity: 0.45 }
 :focus-visible { outline: 2px solid var(--glow); outline-offset: 2px }
@@ -28,12 +32,34 @@ option { background: var(--surface); color: var(--text) }
 
 @layer components {
   /* Titles use the wide cut of Mona Sans, light: calm and unmistakable. */
-  .title { font-stretch: 125%; font-weight: 350; letter-spacing: -0.02em; line-height: 1.1; text-wrap: balance }
+  .title { font-family: var(--title-font); font-stretch: var(--title-width); font-weight: 350; letter-spacing: -0.02em; line-height: 1.1; text-wrap: balance }
   .glass { background: color-mix(in srgb, var(--panel) var(--panel-opacity), transparent) }
   .field { background: var(--surface); border: 1px solid var(--line); border-radius: calc(var(--radius) * 0.7); padding: 0.5rem 0.75rem; color: var(--text); width: 100%; transition: border-color 0.2s }
   .field:hover { border-color: color-mix(in srgb, var(--text) 20%, transparent) }
 }
-.wallpapered .glass { backdrop-filter: blur(18px) }
+.wallpapered .glass, .p-glass .glass { backdrop-filter: blur(22px) saturate(140%) }
+.p-glass .glass { background: linear-gradient(160deg, color-mix(in srgb, var(--text) 7%, transparent), transparent 45%), color-mix(in srgb, var(--panel) calc(var(--panel-opacity) - 25%), transparent) }
+.p-floating .glass { margin: 0.6rem; border: 1px solid var(--line); border-radius: calc(var(--radius) * 1.3); box-shadow: 0 18px 50px -20px rgb(0 0 0 / 0.7) } .p-floating nav.glass { margin-right: 0 }
+
+/* Your own messages */
+.said { background: var(--surface) }
+.b-tinted .said { background: color-mix(in srgb, var(--secondary) 20%, var(--surface)) }
+.b-outline .said { background: none; border: 1px solid color-mix(in srgb, var(--secondary) 55%, transparent) }
+
+/* Light, all driven by one slider */
+.composer:focus-within { box-shadow: 0 0 calc(70px * var(--halo)) calc(-14px * var(--halo)) color-mix(in srgb, var(--accent) 75%, transparent) }
+nav [aria-current='page'] { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) calc(34% * var(--halo) + 5%), transparent), color-mix(in srgb, var(--text) 5%, transparent)) }
+nav .mark { filter: drop-shadow(0 0 calc(14px * var(--halo)) var(--accent)) }
+
+/* Scenery */
+.backdrop { position: absolute; inset: 0; z-index: -20; overflow: hidden; pointer-events: none; background: var(--bg) }
+.s-stars::before, .s-stars::after { content: ''; position: absolute; inset: 0; background-image: radial-gradient(1px 1px at 23px 41px, var(--text), transparent), radial-gradient(1px 1px at 137px 93px, var(--muted), transparent), radial-gradient(1.5px 1.5px at 211px 187px, var(--secondary), transparent), radial-gradient(1px 1px at 71px 229px, var(--text), transparent), radial-gradient(1px 1px at 263px 27px, var(--muted), transparent); background-size: 307px 271px; opacity: 0.32 }
+.s-stars::after { background-size: 443px 389px; opacity: 0.5; animation: twinkle 7s ease-in-out infinite alternate }
+@keyframes twinkle { to { opacity: 0.12 } }
+.s-halo { background: radial-gradient(75% 60% at 85% -5%, color-mix(in srgb, var(--accent) calc(45% * var(--halo) + 6%), transparent), transparent), radial-gradient(60% 55% at 10% 108%, color-mix(in srgb, var(--secondary) calc(32% * var(--halo) + 4%), transparent), transparent), var(--bg) }
+.s-gradient { background: linear-gradient(140deg, color-mix(in srgb, var(--accent) calc(30% * var(--halo) + 9%), var(--bg)), var(--bg) 48%, color-mix(in srgb, var(--secondary) calc(30% * var(--halo) + 9%), var(--bg))) }
+.s-grid { background: linear-gradient(var(--line) 1px, transparent 1px) 0 0 / 100% 44px, linear-gradient(90deg, var(--line) 1px, transparent 1px) 0 0 / 44px 100%, var(--bg) }
+.s-grid::after { content: ''; position: absolute; inset: 0; background: radial-gradient(70% 70% at 60% 40%, transparent, var(--bg)) }
 
 .md { user-select: text; overflow-wrap: anywhere }
 .md > * + * { margin-top: 0.8em }
@@ -48,7 +74,7 @@ option { background: var(--surface); color: var(--text) }
 .md hr { border: 0; border-top: 1px solid var(--line) }
 .hljs-comment, .hljs-quote { color: var(--muted) }
 .hljs-keyword, .hljs-selector-tag, .hljs-built_in, .hljs-tag { color: var(--accent) }
-.hljs-string, .hljs-attr, .hljs-number, .hljs-literal, .hljs-regexp { color: color-mix(in srgb, var(--glow) 60%, var(--text)) }
+.hljs-string, .hljs-attr, .hljs-number, .hljs-literal, .hljs-regexp { color: color-mix(in srgb, var(--secondary) 65%, var(--text)) }
 .hljs-title, .hljs-name, .hljs-type { font-weight: 600 }
 
 /* Light going round the hole, while an answer is on its way. */

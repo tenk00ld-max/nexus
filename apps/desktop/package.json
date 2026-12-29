@@ -1,7 +1,7 @@
 {
   "name": "@nexus/desktop",
   "productName": "NEXUS",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Personal AI Operating System",
   "author": "NEXUS",
   "private": true,
@@ -24,6 +24,7 @@
     "@vitejs/plugin-react": "^6.4.0",
     "electron": "45.8.2",
     "electron-builder": "^26.18.0",
+    "electron-updater": "^6.8.11",
     "electron-vite": "^6.0.0",
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",
@@ -66,7 +67,21 @@
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
-      "deleteAppDataOnUninstall": false
+      "deleteAppDataOnUninstall": false,
+      "installerSidebar": "build/installer-side.bmp",
+      "uninstallerSidebar": "build/installer-side.bmp",
+      "installerHeader": "build/installer-top.bmp",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerLanguages": [
+        "fr_FR",
+        "en_US"
+      ],
+      "displayLanguageSelector": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "NEXUS",
+      "runAfterFinish": true
     }
   }
 }
