@@ -8,5 +8,5 @@ const csp = { name: 'csp', apply: 'build' as const, transformIndexHtml: (html: s
 export default defineConfig({
   main: { build: bundle, define: { __REPOSITORY__: JSON.stringify(process.env.NEXUS_REPOSITORY ?? '') } },
   preload: { build: { ...bundle, rollupOptions: { output: { format: 'cjs', entryFileNames: 'index.cjs' } } } },
-  renderer: { plugins: [react(), tailwind(), csp] }
+  renderer: { assetsInclude: ['**/*.glb'], plugins: [react(), tailwind(), csp] }
 })

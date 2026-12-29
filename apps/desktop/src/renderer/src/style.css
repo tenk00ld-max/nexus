@@ -148,3 +148,24 @@ input[type='range']:hover::-webkit-slider-thumb { transform: scale(1.12) } input
 .rise { animation: rise 0.35s var(--out) }
 .still *, .still { animation: none !important; transition: none !important }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important } }
+
+/* The secret: everything falls into the hole, and the other side. */
+#root { transition: transform 1.8s cubic-bezier(.65, 0, .25, 1), filter 1.8s ease, opacity 1.8s ease; }
+#root.sucked { transform: rotate(560deg) scale(.001); filter: blur(5px) saturate(2); opacity: 0; transition-duration: 2.3s; transition-timing-function: cubic-bezier(.6, 0, .9, .45), ease-in, ease-in; }
+.secret { position: fixed; inset: 0; z-index: 60; overflow: hidden; -webkit-app-region: no-drag; }
+.secret[data-phase="there"], .secret[data-phase="ghost"] { background: #05020c; }
+.secret > canvas { position: absolute; pointer-events: none; transform-origin: 50% 50%; }
+.secret > canvas.secret-stage { inset: 0; width: 100%; height: 100%; animation: secret-in .7s ease both; }
+.secret-veil { position: absolute; inset: 0; background: #05020c; opacity: 0; pointer-events: none; }
+.secret-say { position: absolute; left: 36%; top: 17%; max-width: min(32rem, 56vw); padding: 1.1rem 1.4rem; border-radius: 18px 18px 18px 4px; background: #fff; color: #120a22; font-size: 1.3rem; line-height: 1.45; box-shadow: 0 0 0 3px #7ad8ff55, 0 24px 60px -20px #000; cursor: pointer; animation: secret-pop .4s cubic-bezier(.2, 1.5, .4, 1) both; }
+.secret-say small { display: block; margin-top: .4rem; font-size: .8rem; color: #6a5f80; }
+.secret-choices { position: absolute; right: 5%; bottom: 9%; display: grid; gap: .8rem; width: min(23rem, 44vw); }
+.secret-choices button { display: grid; gap: .15rem; padding: .85rem 1.2rem; text-align: left; border-radius: 16px; border: 2px solid #ffffff44; background: #100a1fd9; color: #fff; transition: translate .2s, border-color .2s, box-shadow .2s; animation: secret-pop .5s cubic-bezier(.2, 1.5, .4, 1) both; }
+.secret-choices button:nth-child(2) { animation-delay: .1s; } .secret-choices button:nth-child(3) { animation-delay: .2s; }
+.secret-choices button b { font-size: 1.15rem; font-weight: 600; } .secret-choices button span { font-size: .88rem; opacity: .72; }
+.secret-choices button:hover, .secret-choices button:focus-visible { translate: -10px 0; border-color: var(--hue, #fff); box-shadow: 0 0 34px -6px var(--hue, #fff); }
+.secret-choices .crystal { --hue: #ff8fc0; } .secret-choices .paranoia { --hue: #a34dff; }
+.secret-ghost { position: absolute; inset: 0; background: #0a0711; animation: secret-in .6s ease both; }
+.secret-ghost svg { width: 100%; height: 100%; }
+@keyframes secret-in { from { opacity: 0; } }
+@keyframes secret-pop { from { opacity: 0; scale: .5; } }

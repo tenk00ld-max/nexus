@@ -45,7 +45,7 @@ try {
     await pick('Model', /^llama3.2:3b/); await p.getByRole('button', { name: 'Answer again' }).click(); await p.getByText('Bonjour from the local model.').waitFor(); assert.equal(await p.locator('article').count(), 1)
   })
   await step('explains a failure and keeps the question', async () => {
-    await pick('Model', /^Claude Opus/); await box().fill('FAIL now'); await box().press('Enter'); await p.getByText('Claude Code is signed out').waitFor(); await p.getByText('FAIL now').waitFor()
+    await pick('Model', /^Claude Opus 5\.6/); await box().fill('FAIL now'); await box().press('Enter'); await p.getByText('Claude Code is signed out').waitFor(); await p.getByText('FAIL now').waitFor()
   })
   await step('stops an answer and keeps its beginning', async () => {
     await box().fill('SLOW please'); await box().press('Enter'); await p.getByText('first part').waitFor(); await p.getByRole('button', { name: 'Stop' }).click(); await p.getByText('Stopped', { exact: true }).waitFor()
@@ -80,7 +80,7 @@ try {
   })
   await step('blocks a model everywhere', async () => {
     await go('Settings'); await p.getByRole('tab', { name: 'Models and router' }).click(); await p.waitForTimeout(200); await shot('models'); await p.getByRole('row', { name: /Claude Opus/ }).locator('label').click(); await go('Workspace')
-    await p.getByRole('combobox', { name: 'Model', exact: true }).click(); await p.getByRole('option', { name: /Sonnet/ }).waitFor(); assert.equal(await p.getByRole('option', { name: /Opus/ }).count(), 0); await p.keyboard.press('Escape')
+    await p.getByRole('combobox', { name: 'Model', exact: true }).click(); await p.getByRole('option', { name: /Sonnet 5\.6/ }).waitFor(); assert.equal(await p.getByRole('option', { name: /Opus 5\.6/ }).count(), 0); await p.keyboard.press('Escape')
   })
   await step('changes and saves a theme', async () => {
     await go('Settings'); await p.getByRole('tab', { name: 'Studio' }).click(); await shot('studio'); await p.getByRole('button', { name: 'Daylight', exact: true }).click(); await p.waitForTimeout(300); await shot('studio-light')
@@ -106,7 +106,7 @@ try {
   })
   await step('remembers everything after a restart', async () => {
     await app.close(); const db = new DatabaseSync(join(dir, 'data', 'nexus.db')); db.exec(`update settings set value = '"0.2.1"' where key = 'seenVersion'`); db.close()
-    app = await launch(); p = await app.firstWindow(); watch(); await p.getByRole('dialog').getByText('What is new in 0.4.0').waitFor(); await p.waitForTimeout(400); await shot('news'); await p.getByRole('button', { name: 'Got it' }).click(); await p.reload(); await p.waitForTimeout(700); assert.equal(await p.getByRole('dialog').count(), 0); await p.getByText('What are we working on?').waitFor(); await p.getByRole('button', { name: /^Write a TypeScript/ }).waitFor()
+    app = await launch(); p = await app.firstWindow(); watch(); await p.getByRole('dialog').getByText('What is new in 0.5.0').waitFor(); await p.waitForTimeout(400); await shot('news'); await p.getByRole('button', { name: 'Got it' }).click(); await p.reload(); await p.waitForTimeout(700); assert.equal(await p.getByRole('dialog').count(), 0); await p.getByText('What are we working on?').waitFor(); await p.getByRole('button', { name: /^Write a TypeScript/ }).waitFor()
     assert.equal(await p.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(242, 242, 242)'); await go('Settings'); await p.getByRole('tab', { name: 'Studio' }).click(); await p.getByRole('button', { name: 'Nexus', exact: true }).click(); await p.getByRole('tab', { name: 'General' }).click(); await p.getByRole('radio', { name: 'Français' }).click(); await p.getByText('Réglages').first().waitFor()
   })
   await step('fits a small window', async () => {

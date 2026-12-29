@@ -1,3 +1,4 @@
+import { CLAUDE_MODELS } from '@nexus/core'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -47,7 +48,7 @@ afterEach(() => { chat.stopAll(); db.close(); server.close() })
 describe('Claude Code', () => {
   it('streams an answer, without tools, personal settings or MCP servers', async () => {
     const { id, reply } = await send('hello', { model: opus })
-    expect(reply).toMatchObject({ status: 'done', model: opus }); expect(reply.text).toContain('newestFile'); expect(calls()[0].args).toContain('opus')
+    expect(reply).toMatchObject({ status: 'done', model: opus }); expect(reply.text).toContain('newestFile'); expect(calls()[0].args).toContain('claude-opus-5-6')
     expect(events.filter(e => e.type === 'delta').map(e => e.type === 'delta' && e.text).join('')).toBe(reply.text)
     const { args } = calls()[0]; expect(args[args.indexOf('--tools') + 1]).toBe(''); expect(args).toContain('--strict-mcp-config'); expect(args[args.indexOf('--setting-sources') + 1]).toBe('')
     expect(events).toContainEqual({ type: 'usage', usage: expect.arrayContaining([expect.objectContaining({ window: 'seven_day', used: 0.42 })]) }); expect(db.conversations()[0]!.id).toBe(id)
@@ -81,7 +82,7 @@ describe('Claude Code', () => {
 
 describe('models', () => {
   it('never uses a blocked model', async () => {
-    s.router = { ...s.router, blocked: [opus, 'claude-code/sonnet', 'claude-code/haiku'] }; expect((await send('hi', { model: opus })).reply.model).toBe(small); expect(calls()).toHaveLength(0)
+    s.router = { ...s.router, blocked: [opus, 'claude-code/sonnet', 'claude-code/haiku', ...CLAUDE_MODELS.filter(m => m.byHand).map(m => m.id)] }; expect((await send('hi', { model: opus })).reply.model).toBe(small); expect(calls()).toHaveLength(0)
     s.router.blocked.push(small); await expect(send('hi')).rejects.toThrow('no-model'); expect(db.conversations()).toHaveLength(1)
   })
   it('falls back once, and records it', async () => {
@@ -89,7 +90,7 @@ describe('models', () => {
     expect((await send('FAIL')).reply).toMatchObject({ status: 'done', model: small, text: 'café' }); expect(db.routes()[0]!.reasons).toEqual(['fallback'])
   })
   it('shows what Ollama said when it fails', async () => expect((await send('CRASH', { model: small })).reply.error).toContain('out of memory'))
-  it('hides embedding models and switched-off AIs', async () => { expect((await chat.models()).map(m => m.id)).toEqual([opus, 'claude-code/sonnet', 'claude-code/haiku', small]); s.integrations.ollama = false; expect(await chat.models()).toHaveLength(3) })
+  it('hides embedding models and switched-off AIs', async () => { expect((await chat.models()).filter(m => !m.byHand).map(m => m.id)).toEqual([opus, 'claude-code/sonnet', 'claude-code/haiku', small]); s.integrations.ollama = false; expect((await chat.models()).filter(m => !m.byHand)).toHaveLength(3) })
   it('answers again with another model', async () => { const { id } = await send('hi', { model: small }); await chat.retry(id, opus); expect((await settled(id)).model).toBe(opus); expect(db.messages(id)).toHaveLength(2) })
 })
 

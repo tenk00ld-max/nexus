@@ -4,6 +4,8 @@ import { lineFor } from '../buddy-lines.ts'
 import { useT } from '../i18n.ts'
 import { fail, useNexus } from '../store.ts'
 
+import { buddyRef, dropped } from '../secret.ts'
+
 /** Really on screen, and not under something else? Asked a few times a second, not at every picture. */
 const seen = new WeakMap<Element, { at: number; ok: boolean }>()
 const visible = (e: Element, r: DOMRect) => {
@@ -29,7 +31,7 @@ function walls(): Wall[] {
 const talk = (m: Moment) => { const { buddy, language, person } = useNexus.getState().settings; return buddy.talks ? lineFor(m, language, person.name) : null }
 export function BuddyLayer() {
   const t = useT(), ref = useRef<Buddy | null>(null), mood = useNexus(s => s.mood), { buddy: b, theme } = useNexus(s => s.settings)
-  useEffect(() => { ref.current = mountBuddy({ perches, walls, talk, floor: false, height: b.height, accent: theme.colors.accent, calm: !theme.animations, sleepAfter: b.sleepAfter, label: t('buddy') }); if (!ref.current) fail(new Error('no-3d')); return () => { ref.current?.destroy(); ref.current = null } }, []) // eslint-disable-line
+  useEffect(() => { ref.current = buddyRef.current = mountBuddy({ perches, walls, talk, dropped, floor: false, height: b.height, accent: theme.colors.accent, calm: !theme.animations, sleepAfter: b.sleepAfter, label: t('buddy') }); if (!ref.current) fail(new Error('no-3d')); return () => { ref.current?.destroy(); ref.current = buddyRef.current = null } }, []) // eslint-disable-line
   useEffect(() => { ref.current?.set({ height: b.height, accent: theme.colors.accent, calm: !theme.animations, sleepAfter: b.sleepAfter, label: t('buddy') }) }, [b.height, b.sleepAfter, theme.colors.accent, theme.animations]) // eslint-disable-line
   useEffect(() => { let on = true; if (b.skin) loadSkin(b.skin).then(skin => { if (on) ref.current?.set({ skin }) }, fail); else ref.current?.set({ skin: null }); return () => { on = false } }, [b.skin])
   useEffect(() => { ref.current?.mood(mood); if (mood !== 'happy' && mood !== 'sad') return; const id = setTimeout(() => useNexus.setState(s => s.mood === mood ? { mood: 'free' } : {}), 3000); return () => clearTimeout(id) }, [mood])

@@ -3,6 +3,8 @@ import { JOINTS, pace, pose, type Act, type Joint } from './pose.ts'
 import { faces, nexusSkin, PARTS, type Skin } from './skin.ts'
 
 export { loadSkin, nexusSkin, type Skin } from './skin.ts'
+/** The buddy's body alone, for a scene of its own. */
+export const figure = (skin: Skin) => build(skin)
 /** What the AI is doing. `free` lets the buddy live its own life. */
 export type Mood = 'free' | 'think' | 'write' | 'sleep' | 'happy' | 'sad'
 /** What it is living through, for `talk`. */
@@ -17,6 +19,8 @@ export interface BuddyOptions {
   height?: number
   /** Best place first. Read often, so the buddy follows when the page moves. */
   perches?: () => Perch[]
+  /** Let go of after being carried. True means something took it: it does not fall. */
+  dropped?: (x: number, y: number) => boolean
   /** Without it, the sides of the window. */
   walls?: () => Wall[]
   /** Gives a line for a moment, or null to stay quiet. */
@@ -27,7 +31,7 @@ export interface BuddyOptions {
   /** Seconds without news before it falls asleep. */
   sleepAfter?: number
 }
-export interface Buddy { mood(m: Mood): void; set(o: BuddyOptions): void; say(text: string, seconds?: number): void; launch(x: number, y: number, vx: number, vy: number): void; destroy(): void; readonly act: Act }
+export interface Buddy { mood(m: Mood): void; set(o: BuddyOptions): void; say(text: string, seconds?: number): void; /** Spirals into a point and is gone, until `eject`. */ swallow(x: number, y: number): void; eject(x: number, y: number, vx: number, vy: number): void; launch(x: number, y: number, vx: number, vy: number): void; destroy(): void; readonly act: Act }
 
 interface Grip { perch: Perch | null; wall: Wall | null; /** Direction of the wall; 0 hangs from an edge, back to us. */ side: -1 | 0 | 1; phase: 'climb' | 'hold' | 'slide' | 'pull'; time: number; goal: number; hold: number; x: number }
 const GRAVITY = 2300, W = 2.7, H = 2.15 // canvas size, in buddy heights
@@ -89,6 +93,7 @@ export function mountBuddy(options: BuddyOptions = {}): Buddy | null {
   const now = Object.fromEntries(JOINTS.map(j => [j, 0])) as Record<Joint, number>
   let act: Act = 'idle', since = 0, mood: Mood = 'free', moodAt = 0, x = innerWidth * 0.8, y = -60, vx = 0, vy = 0, grounded = false, tumble = 0
   let home: Perch | null = null, goal: number | null = null, hop: { perch: Perch | null; x: number; wait: number; grab: Grip | null; eta: number } | null = null, grip: Grip | null = null, plan = 1.5, facing = 0, frame = 0, last = 0, awake = 0, laps = 0, dream = 0, think = 0
+  let eaten: { t: number; x: number; y: number } | null = null, grow = 1
   let pointer: [number, number] | null = null, drag: { dx: number; dy: number; px: number; py: number; moved: boolean; at: number } | null = null, hush = 0, line = '', spoken = 0, quiet = 6, chatter = rand(14, 30), pokes = 0, pokedAt = 0, shift = 0, turn = 0
   const calm = () => o.calm || matchMedia('(prefers-reduced-motion: reduce)').matches
   const start = (a: Act) => { if (act !== a) { act = a; since = 0 } }
@@ -162,7 +167,9 @@ export function mountBuddy(options: BuddyOptions = {}): Buddy | null {
   }
 
   const step = (dt: number) => {
-    since += dt; awake += mood === 'free' && !drag ? dt : 0; if (mood !== 'free') awake = 0
+    since += dt
+    if (eaten) { eaten.t += dt; const k = Math.min(1, dt * (1 + eaten.t * 5)); x += (eaten.x - x) * k; y += (eaten.y + size * 0.5 - y) * k; start('fall'); return }
+    grow = Math.min(1, grow + dt * 1.6); awake += mood === 'free' && !drag ? dt : 0; if (mood !== 'free') awake = 0
     if ((mood === 'happy' || mood === 'sad') && (moodAt -= dt) <= 0) { mood = 'free'; obey() }
     quiet -= dt; if (hush > 0) { spoken = Math.min(line.length, spoken + dt * 36); words.textContent = line.slice(0, Math.ceil(spoken)); if ((hush -= dt) <= 0) bubble.style.opacity = '0' }
     if (mood === 'free' && act !== 'sleep' && !drag && (chatter -= dt) <= 0) { chatter = rand(45, 110); talk('idle') }
@@ -193,7 +200,9 @@ export function mountBuddy(options: BuddyOptions = {}): Buddy | null {
     for (const sp of sparks) { if (sp.life > 0) { sp.life -= dt; sp.v[1]! -= 70 * dt; sp.m.position.x += sp.v[0]! * dt; sp.m.position.y = Math.max(0.5, sp.m.position.y + sp.v[1]! * dt); sp.m.rotation.z += dt * 6; sp.m.scale.setScalar(Math.max(0.01, sp.life * 1.6)) } sp.m.visible = sp.life > 0 }
     shadow.visible = grounded; const lying = Math.min(1, Math.abs(n.pitch)); shadow.scale.x = (1 + lying * 1.2) * (1 - Math.min(0.5, Math.max(0, n.up) / 16)); shadow.position.set(0, 0.2, -6)
     if (hush > 0) { const left = x - shift, d = Math.max(8 - left, 0) + Math.min(innerWidth - 8 - x - shift, 0), up = Math.min(0, y - size * H * 0.78 + size * H * 0.27 - bubble.offsetHeight - 8); bubble.style.transform = `translate(calc(-50% + ${d}px),${-up}px) scale(1)`; tail.style.left = `calc(50% - ${Math.max(-shift + 16, Math.min(shift - 16, d))}px)` } else bubble.style.transform = 'translate(-50%,6px) scale(.7)'
-    wrap.style.transform = `translate3d(${x - size * W / 2}px,${y - size * H * 0.78}px,0)`; wrap.dataset.act = act; renderer.render(scene, camera)
+    const gone = eaten ? Math.max(0, 1 - eaten.t / 1.3) : grow, turned = eaten ? eaten.t * eaten.t * 520 : (1 - grow) * -540
+    wrap.style.transformOrigin = `${size * W / 2}px ${size * H * 0.78 - size * 0.5}px`; wrap.style.visibility = gone > 0.01 ? '' : 'hidden'
+    wrap.style.transform = `translate3d(${x - size * W / 2}px,${y - size * H * 0.78}px,0) rotate(${turned}deg) scale(${gone})`; wrap.dataset.act = act; renderer.render(scene, camera)
   }
   const tick = (t: number) => { frame = requestAnimationFrame(tick); turn++; const dt = Math.min(0.04, (t - last) / 1000 || 0.016); if (act === 'sleep' && since > 3 && t - last < 30) return; last = t; step(dt); draw(dt) }
   const fit = () => { size = o.height ?? 104; wrap.style.width = `${size * W}px`; wrap.style.height = `${size * H}px`; renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1)); renderer.setSize(size * W, size * H, false); hand.setAttribute('aria-label', o.label ?? 'Buddy'); lit.color.set(o.accent ?? '#FF7628'); rim.color.set(o.accent ?? '#FF7628') }
@@ -204,7 +213,7 @@ export function mountBuddy(options: BuddyOptions = {}): Buddy | null {
     if (!grounded || hop || goal !== null && mood !== 'free') return; if (act === 'sleep') { mood = 'free'; start('stretch'); plan = 2.4 } else if (mood === 'free') { goal = null; facing = 0; const a = (['wave', 'happy', 'dance', 'spin', 'clap'] as const)[Math.floor(Math.random() * 5)]!; start(a); plan = a === 'spin' ? 1.1 : 2.4; if (a === 'happy') burst(8, 20, 30) } }
   hand.onpointerdown = e => { hand.setPointerCapture(e.pointerId); drag = { dx: x - e.clientX, dy: y - e.clientY, px: e.clientX, py: e.clientY, moved: false, at: performance.now() } }
   hand.onpointermove = e => { if (!drag) return; const t = performance.now(), dt = Math.max(8, t - drag.at) / 1000; vx += ((e.clientX - drag.px) / dt - vx) * 0.35; vy += ((e.clientY - drag.py) / dt - vy) * 0.35; if (!drag.moved && Math.hypot(e.clientX - x + drag.dx, e.clientY - y + drag.dy) > 5) { drag.moved = true; grounded = false; hop = null; grip = null; talk('held'); goal = null; hand.style.cursor = 'grabbing' } if (drag.moved) { x = e.clientX + drag.dx; y = e.clientY + drag.dy } drag = { ...drag, px: e.clientX, py: e.clientY, at: t } }
-  hand.onpointerup = hand.onpointercancel = () => { if (!drag) return; const { moved, at } = drag; drag = null; hand.style.cursor = 'grab'; if (!moved) { vx = vy = 0; if (!grip) start(act === 'held' ? 'idle' : act); greet(); return } if (performance.now() - at > 90) vx = vy = 0; vx = Math.max(-1500, Math.min(1500, vx)); vy = Math.max(-1500, Math.min(900, vy)); awake = 0; start('fall') }
+  hand.onpointerup = hand.onpointercancel = () => { if (!drag) return; const { moved, at } = drag; drag = null; hand.style.cursor = 'grab'; if (moved && o.dropped?.(x, y - size * 0.5)) return; if (!moved) { vx = vy = 0; if (!grip) start(act === 'held' ? 'idle' : act); greet(); return } if (performance.now() - at > 90) vx = vy = 0; vx = Math.max(-1500, Math.min(1500, vx)); vy = Math.max(-1500, Math.min(900, vy)); awake = 0; start('fall') }
   hand.onclick = e => { if (e.detail === 0) greet() } // the keyboard
   const look = (e: PointerEvent) => { pointer = [e.clientX, e.clientY] }
   addEventListener('pointermove', look, { passive: true }); document.addEventListener('visibilitychange', pause)
@@ -213,7 +222,9 @@ export function mountBuddy(options: BuddyOptions = {}): Buddy | null {
     get act() { return act },
     mood(m) { if (m === mood && m !== 'happy') return; mood = m; awake = 0; if (m === 'happy') { moodAt = 2; burst(8, 22, 32) } if (m === 'sad') moodAt = 4; obey(); if (m === 'think' || m === 'write' || m === 'happy' || m === 'sad') talk(m, m === 'sad') },
     set(n) { const skin = n.skin !== undefined && n.skin !== o.skin; o = { ...o, ...n }; fit(); if (skin) { rig.hips.remove(laptop); scene.remove(rig.root); free(rig.root); rig = build(o.skin ?? nexusSkin()); scene.add(rig.root); burst(14, 16, 34) } },
-    say(text, seconds = 4) { speak(text, seconds) },
+    say(text, seconds = 4) { speak(text, seconds); quiet = 16 },
+    swallow(px, py) { eaten = { t: 0, x: px, y: py }; drag = null; grip = null; hop = null; home = null; goal = null; grounded = false; hush = 0; bubble.style.opacity = '0' },
+    eject(px, py, dx, dy) { eaten = null; grow = 0; x = px; y = py; vx = dx; vy = dy; grounded = false; tumble = Math.sign(dx || 1) * 6; start('fall') },
     launch(px, py, dx, dy) { x = px; y = py; vx = dx; vy = dy; grounded = false; hop = null; grip = null; goal = null; home = null; tumble = Math.sign(dx || 1) * 6; start('fall') },
     destroy() { clearTimeout(first); cancelAnimationFrame(frame); removeEventListener('pointermove', look); document.removeEventListener('visibilitychange', pause); free(scene); renderer.dispose(); renderer.forceContextLoss(); wrap.remove() }
   }

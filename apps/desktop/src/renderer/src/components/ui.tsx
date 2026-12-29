@@ -52,7 +52,7 @@ export function Hole({ className, stir = 0 }: { className?: string; stir?: numbe
   }, [colors.accent, colors.glow, colors.bg, animations])
   useEffect(() => { hole.current?.set({ light }) }, [light])
   useEffect(() => { if (stir) heat.current = Math.min(1.1, heat.current + 0.16) }, [stir])
-  return <canvas ref={ref} aria-hidden className={className} />
+  return <canvas ref={ref} data-hole aria-hidden className={className} />
 }
 export const readImage = (f: File, side: number, quality = 0.86) => new Promise<string>((ok, no) => {
   const url = URL.createObjectURL(f), i = new Image()

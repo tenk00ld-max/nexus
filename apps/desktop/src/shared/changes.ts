@@ -2,6 +2,11 @@ import type { News } from './api.ts'
 
 /** Newest first. Written for people, shown once after an update. Add an entry with every version. */
 export const CHANGES: News[] = [
+  { version: '0.5.0', items: [
+    ['Each model now shows its version, and older Claude models can be picked by hand.', 'Chaque modèle affiche sa version, et tu peux choisir à la main les anciens modèles Claude.'],
+    ['The same button opens and closes a side panel.', 'Le même bouton ouvre et ferme un panneau latéral.'],
+    ['Your buddy would rather stay away from the black hole. There is something hidden there.', 'Ton buddy préfère rester loin du trou noir. Quelque chose y est caché.']
+  ] },
   { version: '0.4.0', items: [
     ['The black hole bends your wallpaper: the picture curves round it and folds into a ring of light.', 'Le trou noir déforme ton fond d’écran : l’image se courbe autour de lui et se replie en anneau de lumière.'],
     ['Wallpaper blur and brightness, in Settings, Studio. Hold a slider and the page steps aside to show the result.', 'Flou et luminosité du fond d’écran, dans Réglages, Studio. Garde un curseur appuyé : la page s’efface pour montrer le résultat.'],

@@ -19,6 +19,8 @@ export interface Model {
   strengths: TaskKind[]
   vision: boolean
   local: boolean
+  /** Never picked by the router: only by hand, or as the chosen fallback. */
+  byHand?: boolean
 }
 export interface RouteOptions {
   enabled: boolean
@@ -33,12 +35,23 @@ export interface RouteOptions {
 export type ReasonId = 'manual' | 'off' | 'task-strength' | 'fits-complexity' | 'light-enough' | 'priority' | 'local' | 'only-choice' | 'vision'
 export interface Route { model: Model; how: 'auto' | 'manual' | 'off'; classification: Classification; reasons: ReasonId[]; ranking: { id: string; score: number }[] }
 
-/** Claude Code's own model aliases. Ratings are NEXUS starting points that the person can edit. */
+/** The newest of each family, then the older and dearer ones, which are only used when picked by hand. Ratings are NEXUS starting points that the person can edit. */
+const FAMILIES = {
+  opus: { quality: 5, speed: 2, cost: 5, strengths: ['code', 'analysis', 'math'] as TaskKind[] },
+  sonnet: { quality: 4, speed: 3, cost: 3, strengths: ['code', 'writing', 'creative'] as TaskKind[] },
+  haiku: { quality: 3, speed: 5, cost: 1, strengths: ['question', 'summary', 'translation'] as TaskKind[] },
+  fable: { quality: 5, speed: 1, cost: 5, strengths: ['code', 'analysis', 'math'] as TaskKind[] }
+}
+type Family = keyof typeof FAMILIES
+const claude = (family: Family, version: string, key?: string): Model => {
+  const ref = `claude-${family}-${version.replace('.', '-')}`
+  return { ...FAMILIES[family], id: `claude-code/${key ?? ref}`, provider: 'claude-code', ref, name: `Claude ${family[0]!.toUpperCase()}${family.slice(1)} ${version}`, vision: true, local: false, ...(key ? {} : { byHand: true }) }
+}
 export const CLAUDE_MODELS: Model[] = [
-  { ref: 'opus', name: 'Claude Opus', quality: 5, speed: 2, cost: 5, strengths: ['code', 'analysis', 'math'] as TaskKind[] },
-  { ref: 'sonnet', name: 'Claude Sonnet', quality: 4, speed: 3, cost: 3, strengths: ['code', 'writing', 'creative'] as TaskKind[] },
-  { ref: 'haiku', name: 'Claude Haiku', quality: 3, speed: 5, cost: 1, strengths: ['question', 'summary', 'translation'] as TaskKind[] }
-].map(m => ({ ...m, id: `claude-code/${m.ref}`, provider: 'claude-code' as const, vision: true, local: false }))
+  claude('opus', '5.6', 'opus'), claude('sonnet', '5.6', 'sonnet'), claude('haiku', '5.5', 'haiku'),
+  claude('fable', '5.2'), claude('opus', '5.5'), claude('opus', '5'), claude('opus', '4.8'), claude('opus', '4.6'),
+  claude('sonnet', '5.5'), claude('sonnet', '5'), claude('sonnet', '4.6'), claude('haiku', '4.5')
+]
 
 /** A first guess from the size on disk and the name. */
 export function modelFromOllama(m: { name: string; size?: number; capabilities?: string[] }): Model {
@@ -65,7 +78,7 @@ export function route(text: string, models: Model[], o: RouteOptions): Route | n
   const only = (model: Model, how: Route['how'], reasons: ReasonId[]): Route => ({ model, how, classification, reasons, ranking: [] })
   const manual = byId(o.manual)
   if (manual) return only(manual, 'manual', ['manual'])
-  const pool = o.needsVision ? free.filter(m => m.vision) : free
+  const pool = free.filter(m => (!m.byHand || m.id === o.fallback) && (!o.needsVision || m.vision))
   if (!pool.length) return null
   if (!o.enabled) return only(pool.find(m => m.id === o.fallback) ?? pool[0]!, 'off', ['off'])
 

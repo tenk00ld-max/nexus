@@ -1,4 +1,4 @@
-import { AppWindow, Code2, Download, ExternalLink, File, FolderOpen, Globe, Image, Link2, Play, X, type LucideIcon } from 'lucide-react'
+import { AppWindow, Code2, Download, ExternalLink, File, FolderOpen, Globe, Image, Link2, PanelLeft, PanelRight, Play, type LucideIcon } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { kindOf, pieces, type Kind } from '../../../shared/made.ts'
 import { useT, type Key } from '../i18n.ts'
@@ -37,7 +37,7 @@ export function Panel({ open, flipped, onClose }: { open: boolean; flipped: bool
     return all.reverse()
   }, [written, answers.map(m => m.trace?.files.length).join()])
   return <aside data-wall inert={!open} aria-label={t('panel')} className={`drawer broad ${flipped ? 'at-left border-r' : 'at-right border-l'} ${open ? '' : 'shut'} glass flex w-78 shrink-0 flex-col border-line text-[0.93rem] max-[1180px]:absolute max-[1180px]:inset-y-0 max-[1180px]:z-10 max-[1180px]:bg-panel!`}>
-    <header className={`drag ${flipped ? '' : 'chrome'} flex h-13 shrink-0 items-center gap-2 pr-3 pl-4`}><h2 className="flex-1 truncate font-medium">{t('panel')}</h2><Icon label={t('hidePanel')} onClick={onClose}><X size={16} /></Icon></header>
+    <header className={`drag ${flipped ? '' : 'chrome'} flex h-13 shrink-0 items-center gap-2 pr-3 pl-4`}><h2 className="flex-1 truncate font-medium">{t('panel')}</h2><Icon label={t('hidePanel')} onClick={onClose}>{flipped ? <PanelLeft size={17} /> : <PanelRight size={17} />}</Icon></header>
     <div className="min-h-0 flex-1 overflow-y-auto pb-6">
       <Block title={t('environment')}>{trace ? <dl><Line name={t('software')}>{trace.program} {trace.version}</Line><Line name={t('model')}>{models.find(m => m.id === last?.model)?.name ?? last?.model?.split('/').slice(1).join('/')}</Line><Line name={t('folder')}>{trace.folder ?? t('noFolder')}</Line><Line name={t('tools')}>{trace.tools.join(', ') || t('none')}</Line></dl> : <p className="text-muted">{t('envEmpty')}</p>}</Block>
       <Block title={t('skills')}>{skills.length ? <><p className="mb-1.5 text-muted">{t('usedHere')}</p><Tags names={skills} /></> : <p className="text-muted">{t(claude.skills ? 'noSkillUsed' : 'skillsOff')}</p>}
