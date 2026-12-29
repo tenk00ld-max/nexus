@@ -30,7 +30,7 @@ To add an AI, write a `Provider` (`apps/desktop/src/main/provider.ts`) and list 
 - A blocked model is refused by the engine, not only hidden.
 
 ## Before going public
-0. The installer is made by the "Windows installer" workflow; it could not be finished on Linux. Push a tag such as `v0.2.0`: a draft release opens with the installer and the files the update check needs. Publish it by hand.
+0. The installer is made by the "Windows installer" workflow; it could not be finished on Linux. Raise the version in `apps/desktop/package.json`, then start the workflow from the Actions tab: a draft release opens with the installer and the files the update check needs. Publish it by hand.
 1. Fill `apps/site/src/config.ts` (contact, publisher; the host is filled when the Site workflow builds).
 2. Try the installer on a real Windows PC. It is not signed, so SmartScreen will warn.
 3. Read Anthropic's current terms on starting Claude Code from another app.

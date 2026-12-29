@@ -1,4 +1,4 @@
-# Builds the installer on Windows. A tag such as v0.1.0 also opens a draft release: a person publishes it.
+# Builds the installer on Windows, installs it, opens the app, then prepares a draft release: a person publishes it.
 name: Windows installer
 on: { push: { tags: ['v*'] }, workflow_dispatch: {} }
 permissions: { contents: write }
@@ -15,8 +15,25 @@ jobs:
         working-directory: apps/desktop
         shell: bash
         env: { NEXUS_REPOSITORY: '${{ github.repository }}' }
+      - name: Install it, open it, close it
+        run: |
+          $setup = (Get-ChildItem apps/desktop/release/*-setup.exe).FullName
+          Start-Process $setup -ArgumentList '/S' -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA/Programs", "$env:ProgramFiles" -Recurse -Filter NEXUS.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (!$exe) { throw 'NEXUS was not installed' }
+          "Installed in $($exe.FullName)"
+          Start-Process $exe.FullName; Start-Sleep 20
+          $window = Get-Process NEXUS -ErrorAction SilentlyContinue | Where-Object MainWindowTitle
+          if (!$window) { throw 'NEXUS did not open a window' }
+          "Window: $($window.MainWindowTitle), version $($exe.VersionInfo.ProductVersion)"
+          Get-Process NEXUS | Stop-Process -Force
       - uses: actions/upload-artifact@v4
         with: { name: NEXUS-windows, path: 'apps/desktop/release/*.exe', if-no-files-found: error }
-      - if: startsWith(github.ref, 'refs/tags/')
-        run: gh release create "$env:GITHUB_REF_NAME" (Get-ChildItem apps/desktop/release/*.exe, apps/desktop/release/*.blockmap, apps/desktop/release/latest.yml).FullName --draft --generate-notes
+      - name: Draft release, published by a person
+        shell: bash
+        run: |
+          tag="v$(node -p "require('./apps/desktop/package.json').version")"
+          if [ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then echo "$tag is already published: raise the version first"; exit 0; fi
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --draft --target "$GITHUB_SHA" --title "NEXUS ${tag#v}" --generate-notes
+          gh release upload "$tag" apps/desktop/release/*-setup.exe apps/desktop/release/*.blockmap apps/desktop/release/latest.yml --clobber
         env: { GH_TOKEN: '${{ github.token }}' }
