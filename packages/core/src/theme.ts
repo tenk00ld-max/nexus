@@ -38,8 +38,8 @@ export const BUBBLES = ['filled', 'tinted', 'outline'] as const
 export const FONTS = ['Mona Sans', 'Atkinson Hyperlegible', 'Literata', 'JetBrains Mono', 'System'] as const
 export const NEXUS_THEME: Theme = {
   name: 'Nexus', colors: { bg: '#080808', panel: '#101010', surface: '#191919', accent: '#FF7628', secondary: '#FF963D', glow: '#FF963D', text: '#F5F5F5', muted: '#929292' },
-  font: 'Mona Sans', textSize: 15, radius: 12, transparency: 0, wallpaper: null, animations: true, sounds: false, sidebar: 'left', density: 'comfortable',
-  backdrop: 'stars', panels: 'solid', bubbles: 'filled', titleFont: 'Mona Sans', titleWidth: 125, halo: 40, lines: 9, chatWidth: 800, hole: true
+  font: 'Mona Sans', textSize: 15, radius: 12, transparency: 30, wallpaper: null, animations: true, sounds: false, sidebar: 'left', density: 'comfortable',
+  backdrop: 'stars', panels: 'glass', bubbles: 'filled', titleFont: 'Mona Sans', titleWidth: 125, halo: 40, lines: 9, chatWidth: 800, hole: true
 }
 const look = (name: string, [bg, panel, surface, accent, secondary, glow, text, muted]: string[], more: Partial<Theme> = {}): Theme => ({ ...NEXUS_THEME, name, colors: { bg, panel, surface, accent, secondary, glow, text, muted } as Theme['colors'], ...more })
 export const BUILT_IN_THEMES: Theme[] = [

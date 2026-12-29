@@ -1,10 +1,11 @@
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { delimiter, dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { CLAUDE_MODELS } from '@nexus/core'
-import type { PlanUsage } from '../shared/api.ts'
+import type { PlanUsage, Trace } from '../shared/api.ts'
 import { ProviderError, withFiles, type ChatRequest, type Provider } from './provider.ts'
 
 export interface Launcher { command: string; prefix: string[] }
@@ -26,6 +27,9 @@ export function findClaude(chosen: string | null, env = process.env, exists = ex
   }
   return null
 }
+
+/** Claude Code names the tools of a connector after it, with odd characters replaced. */
+const toolPrefix = (connector: string) => `mcp__${connector.replace(/[^\w-]/g, '_')}`
 
 const reason = (text: string): ProviderError =>
   /No conversation found/i.test(text) ? new ProviderError('session-lost', text)
@@ -56,9 +60,11 @@ export function claudeCode(o: { path: () => string | null; emptyFolder: string }
     models: async () => CLAUDE_MODELS,
     chat(r: ChatRequest) {
       const l = findClaude(o.path()); if (!l) return Promise.reject(new ProviderError('missing'))
-      const tools = r.folder ? 'Read,Glob,Grep' : ''
+      // Reading and writing stay inside the folder: Claude Code refuses any other path unless a rule allows it, and none does.
+      const write = !!r.folder && !!r.write, x = r.extras ?? { skills: false, connectors: false, allowed: [] }, connectors = x.connectors ? x.allowed.map(toolPrefix) : []
+      const tools = [...(r.folder ? ['Read', 'Glob', 'Grep'] : []), ...(write ? ['Write', 'Edit'] : []), ...(x.skills ? ['Skill'] : [])].join(','), rules = [...(write ? ['Edit(./**)'] : []), ...(x.skills ? ['Skill'] : []), ...connectors].join(',')
       const args = [...l.prefix, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
-        '--model', r.model, '--system-prompt', r.system, '--tools', tools, ...(tools ? ['--allowedTools', tools] : []), '--strict-mcp-config', '--setting-sources', '',
+        '--model', r.model, '--system-prompt', r.system, '--tools', tools, ...(rules ? ['--allowedTools', rules] : []), ...(x.connectors ? [] : ['--strict-mcp-config']), '--setting-sources', x.skills || x.connectors ? 'user' : '',
         ...(r.session ? [r.session.resume ? '--resume' : '--session-id', r.session.id] : ['--no-session-persistence'])]
       const before = r.history.length ? `<earlier_conversation>\n${r.history.map(t => `<${t.role}>\n${withFiles(t)}\n</${t.role}>`).join('\n')}\n</earlier_conversation>\n\n` : ''
       const content = [...r.message.attachments.filter(a => a.kind === 'image').map(a => ({ type: 'image', source: { type: 'base64', media_type: a.mime, data: a.data } })), { type: 'text', text: before + withFiles(r.message) }]
@@ -66,6 +72,7 @@ export function claudeCode(o: { path: () => string | null; emptyFolder: string }
         if (r.signal.aborted) return done()
         const c = spawn(l.command, args, { cwd: r.folder ?? o.emptyFolder, env: env(), windowsHide: true })
         let err = '', result: { is_error?: boolean; result?: string; errors?: string[] } | null = null, streamed = false, separate = false
+        const cwd = r.folder ?? o.emptyFolder, trace: Trace = { program: 'Claude Code', version: null, folder: r.folder ?? null, tools: [], known: [], skills: [], connectors: [], files: [] }, writing = new Map<string, string>(), tell = () => r.onTrace?.(structuredClone(trace))
         const stop = () => { c.kill() }; r.signal.addEventListener('abort', stop, { once: true })
         c.stderr.on('data', d => { err = (err + d).slice(-4000) })
         c.on('error', e => fail(new ProviderError('missing', e.message)))
@@ -74,6 +81,26 @@ export function claudeCode(o: { path: () => string | null; emptyFolder: string }
         const lines = createInterface({ input: c.stdout })
         lines.on('line', line => {
           let e: any; try { e = JSON.parse(line) } catch { return }
+          if (e.type === 'system' && e.subtype === 'init') {
+            const names = (v: unknown) => Array.isArray(v) ? v.filter((n): n is string => typeof n === 'string') : []
+            trace.version = typeof e.claude_code_version === 'string' ? e.claude_code_version : null; trace.tools = names(e.tools).filter(t => !t.startsWith('mcp__')); trace.known = x.skills ? names(e.skills) : []
+            trace.connectors = (Array.isArray(e.mcp_servers) ? e.mcp_servers : []).flatMap((s: any) => typeof s?.name === 'string' ? [{ name: s.name, state: String(s.status ?? ''), used: false }] : []); return tell()
+          }
+          if ((e.type === 'assistant' || e.type === 'user') && Array.isArray(e.message?.content)) {
+            let news = false
+            for (const c of e.message.content) {
+              if (c?.type === 'tool_use') {
+                const server = trace.connectors.find(s => String(c.name).startsWith(`${toolPrefix(s.name)}__`)); if (server && !server.used) news = server.used = true
+                const skill = c.name === 'Skill' && (c.input?.skill ?? c.input?.command); if (typeof skill === 'string' && !trace.skills.includes(skill)) { trace.skills.push(skill); news = true }
+                if ((c.name === 'Write' || c.name === 'Edit') && typeof c.input?.file_path === 'string') writing.set(c.id, resolve(cwd, c.input.file_path))
+              } else if (c?.type === 'tool_result' && !c.is_error) {
+                const file = writing.get(c.tool_use_id), add = (f: string) => { if (!trace.files.includes(f)) { trace.files.push(f); news = true } }; if (file) add(file)
+                // Pictures sent back by a connector exist nowhere else, so they are kept.
+                else for (const i of Array.isArray(c.content) ? c.content : []) if (i?.type === 'image' && i.source?.type === 'base64' && /^image\/(png|jpeg|webp|gif)$/.test(i.source.media_type) && trace.connectors.some(s => s.used)) { const at = join(o.emptyFolder, 'received'), f = join(at, `${randomUUID()}.${i.source.media_type.slice(6)}`); mkdirSync(at, { recursive: true }); writeFileSync(f, Buffer.from(i.source.data, 'base64')); add(f) }
+              }
+            }
+            if (news) tell(); return
+          }
           if (e.type === 'stream_event' && !e.parent_tool_use_id) {
             if (e.event?.type === 'content_block_start' && e.event.content_block?.type === 'text' && streamed) separate = true
             const t = e.event?.delta; if (e.event?.type === 'content_block_delta' && t?.type === 'text_delta' && t.text) { r.onText((separate ? '\n\n' : '') + t.text); separate = false; streamed = true }

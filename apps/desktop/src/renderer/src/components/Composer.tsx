@@ -37,16 +37,16 @@ export function Composer({ busy }: { busy: boolean }) {
   const changed = d.original !== null && d.original.trim() !== d.text.trim()
   return <div className="mx-auto w-full max-w-(--chat-width) px-4 pb-5">
     <div data-perch className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2">
-      <div className="flex items-center rounded-ctl border border-line bg-surface">
+      <div className="flex items-center see rounded-ctl border border-line bg-surface">
         <button type="button" title={t('optimize')} disabled={!d.text.trim() || working} onClick={() => improve(mode)} className="flex items-center gap-2 px-3 py-1.5 text-[0.93rem] font-medium transition-colors enabled:hover:text-glow"><Sparkle size={15} className="text-accent" />{working ? t('optimizing') : 'Prompt OP'}</button>
         <select aria-label={t('mode')} value={mode} onChange={e => { const m = e.target.value as Mode; if (d.original !== null) void improve(m); else void save({ promptOp: { ...settings.promptOp, mode: m } }) }} className="bare border-l border-line bg-transparent py-1.5 pr-2 pl-2.5 text-[0.9rem] text-muted hover:text-text">{MODES.map(m => <option key={m} value={m}>{t(m)}</option>)}</select>
       </div>
       <div className="flex min-w-0 flex-1 items-center justify-end gap-2.5 text-[0.9rem] text-muted">
-        <span className="truncate" aria-live="polite">{route && !pickedModel && full && `${t(`t.${route.classification.task}` as Key)}: ${route.model.name}, ${t(`r.${route.reasons[0]}` as Key)}`}</span>
-        <select aria-label={t('model')} value={pickedModel ?? ''} onChange={e => useNexus.setState({ pickedModel: e.target.value || null })} className="bare max-w-52 rounded-ctl border border-line bg-surface px-2.5 py-1.5 text-text"><option value="">{settings.router.enabled ? t('auto') : route?.model.name ?? t('auto')}</option>{models.filter(m => !settings.router.blocked.includes(m.id)).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
+        <span className={`truncate ${route && !pickedModel && full ? 'see rounded-ctl bg-surface px-2.5 py-1' : ''}`} aria-live="polite">{route && !pickedModel && full && `${t(`t.${route.classification.task}` as Key)}: ${route.model.name}, ${t(`r.${route.reasons[0]}` as Key)}`}</span>
+        <select aria-label={t('model')} value={pickedModel ?? ''} onChange={e => useNexus.setState({ pickedModel: e.target.value || null })} className="bare see max-w-52 rounded-ctl border border-line bg-surface px-2.5 py-1.5 text-text"><option value="">{settings.router.enabled ? t('auto') : route?.model.name ?? t('auto')}</option>{models.filter(m => !settings.router.blocked.includes(m.id)).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
       </div>
     </div>
-    {d.original !== null && report && <div className="rise mb-2 rounded-card border border-line bg-panel px-4 py-2.5 text-[0.9rem]">
+    {d.original !== null && report && <div className="rise frame mb-2 px-4 py-2.5 text-[0.9rem]">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1"><span className="font-medium">{t(changed ? 'optimized' : 'unchanged')}</span>
         {changed && <span className="text-muted">{[...report.changes.map(c => `${t(`c.${c.id}` as Key)} (${c.count})`), `${report.tokensBefore} → ${report.tokensAfter} ${t('tokens')}`].join(', ')}</span>}
         {changed && <span className="ml-auto flex"><Button kind="quiet" onClick={() => setShow(!showOriginal)}>{t(showOriginal ? 'hideOriginal' : 'seeOriginal')}</Button><Button kind="quiet" onClick={() => { setDraft({ text: d.original!, original: null }); setReport(null); setShow(false) }}>{t('restore')}</Button></span>}</div>

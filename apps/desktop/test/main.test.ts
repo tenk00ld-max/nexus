@@ -9,6 +9,8 @@ import { Chat } from '../src/main/chat.ts'
 import { claudeCode, findClaude } from '../src/main/claude-code.ts'
 import { Database } from '../src/main/db.ts'
 import { ollama } from '../src/main/ollama.ts'
+import { changesSince, CHANGES } from '../src/shared/changes.ts'
+import { kindOf, pieces } from '../src/shared/made.ts'
 import { checkPatch, defaults, revive } from '../src/main/settings.ts'
 import { fetchSkin } from '../src/main/skins.ts'
 import { Updates, type Updater } from '../src/main/updates.ts'
@@ -61,7 +63,7 @@ describe('Claude Code', () => {
     expect((await send('second', { id, model: opus })).reply.status).toBe('done'); expect(calls().at(-1).text).toContain('first')
   })
   it('gives read-only tools only when the project allows it', async () => {
-    const p = db.saveProject({ name: 'P', notes: 'Uses Rust', canRead: false }); db.setProjectFolder(p.id, dir)
+    const p = db.saveProject({ name: 'P', notes: 'Uses Rust', canRead: false, canWrite: false }); db.setProjectFolder(p.id, dir)
     await send('a', { model: opus, projectId: p.id }); db.saveProject({ ...p, canRead: true }); await send('b', { model: opus, projectId: p.id })
     const [a, b] = calls().map(c => c.args); expect(a[a.indexOf('--tools') + 1]).toBe(''); expect(b[b.indexOf('--tools') + 1]).toBe('Read,Glob,Grep'); expect(a[a.indexOf('--system-prompt') + 1]).toContain('Uses Rust')
   })
@@ -99,7 +101,7 @@ describe('data', () => {
   })
   it('searches text literally', () => { const c = db.addConversation('100% wool', null); db.addConversation('other', null); expect(db.search('100%')).toEqual([c.id]); expect(db.search('_')).toEqual([]) })
   it('deletes a conversation with its messages, and keeps those of a deleted project', () => {
-    const p = db.saveProject({ name: 'P', notes: '', canRead: false }), c = db.addConversation('T', p.id); db.addMessage({ conversationId: c.id, role: 'user', text: 'x', status: 'done' })
+    const p = db.saveProject({ name: 'P', notes: '', canRead: false, canWrite: false }), c = db.addConversation('T', p.id); db.addMessage({ conversationId: c.id, role: 'user', text: 'x', status: 'done' })
     db.deleteProject(p.id); expect(db.conversation(c.id).projectId).toBeNull(); db.deleteConversation(c.id); expect(db.messages(c.id)).toEqual([])
   })
   it('refuses settings that are wrong or reserved', () => {
@@ -128,11 +130,13 @@ describe('Minecraft skins', () => {
 })
 
 describe('updates', () => {
-  const make = (repo: string) => { const on: Record<string, (x?: any) => void> = {}, done: string[] = []; const u: Updater = { autoDownload: true, autoInstallOnAppQuit: false, setFeedURL: o => done.push(`${o.owner}/${o.repo}`), on: (e, f) => { on[e] = f }, checkForUpdates: async () => { done.push('check') }, downloadUpdate: async () => { done.push('download') }, quitAndInstall: () => { done.push('install') } }; return { on, done, u, x: new Updates(u, repo, () => {}) } }
+  let busy = false
+  const make = (repo: string) => { const on: Record<string, (x?: any) => void> = {}, done: string[] = []; const u: Updater = { autoDownload: true, autoInstallOnAppQuit: false, setFeedURL: o => done.push(`${o.owner}/${o.repo}`), on: (e, f) => { on[e] = f }, checkForUpdates: async () => { done.push('check') }, downloadUpdate: async () => { done.push('download') }, quitAndInstall: () => { done.push('install') } }; return { on, done, u, x: new Updates(u, repo, () => {}, () => busy) } }
   it('asks nobody without a repository', async () => { const { x, done } = make(''); await x.check(); expect(done).toEqual([]); expect(x.state.state).toBe('unset') })
   it('checks, then downloads and installs only when asked', async () => {
     const { x, on, done, u } = make('me/nexus'); expect(u.autoDownload).toBe(false); await x.check(); on['update-available']!({ version: '0.3.0' }); expect(done).toEqual(['me/nexus', 'check']); expect(x.state).toMatchObject({ state: 'available', version: '0.3.0' })
-    await x.install(); on['update-downloaded']!(); expect(done).not.toContain('install'); await x.install(); expect(done.slice(2)).toEqual(['download', 'install'])
+    expect(done).not.toContain('download'); await x.install(); busy = true; on['update-downloaded']!(); await new Promise(r => setTimeout(r, 1300)); expect(done).not.toContain('install'); await x.install(); expect(done.slice(2)).toEqual(['download', 'install'])
+    busy = false; const y = make('me/nexus'); y.on['update-available']!({ version: '1.0.0' }); await y.x.install(); y.on['update-downloaded']!(); await new Promise(r => setTimeout(r, 1300)); expect(y.done.slice(1)).toEqual(['download', 'install']) // nothing in the way: it restarts by itself
   })
   it('reports a failure in one line', () => { const { x, on } = make('me/nexus'); on.error!(new Error('404\nstack')); expect(x.state).toMatchObject({ state: 'error', detail: '404' }) })
 })
@@ -140,4 +144,25 @@ describe('updates', () => {
 it('opens settings saved by an older version', () => {
   const old = { ...defaults('fr') } as any, { backdrop: _, ...t } = old.theme; old.theme = t; old.themes = [t]
   const s = revive(old); expect(s.theme.backdrop).toBe('stars'); expect(s.themes.length).toBeGreaterThan(5); expect(revive(s).themes).toHaveLength(s.themes.length)
+})
+
+describe('what Claude used and made', () => {
+  const project = (canWrite: boolean) => { const p = db.saveProject({ name: 'P', notes: '', canRead: true, canWrite: false }); db.setProjectFolder(p.id, dir); return db.saveProject({ ...db.project(p.id), canRead: true, canWrite }) }
+  it('uses no skill, connector or writing tool unless allowed', async () => {
+    const { reply } = await send('MAKE', { model: opus, projectId: project(false).id }), { args } = calls()[0]
+    expect(args).toContain('--strict-mcp-config'); expect(args).not.toContain('--allowedTools'); expect(reply.trace).toMatchObject({ program: 'Claude Code', version: '9.9.9', folder: dir, tools: ['Read', 'Glob', 'Grep'], skills: [], connectors: [], files: [] })
+  })
+  it('reports them once allowed, and keeps only files that were written', async () => {
+    s.claude = { skills: true, connectors: true, allowed: ['plugin:emerald:coffre'] }; const { reply } = await send('MAKE', { model: opus, projectId: project(true).id }), { args } = calls()[0]
+    expect(args[args.indexOf('--allowedTools') + 1]).toBe('Edit(./**),Skill,mcp__plugin_emerald_coffre'); expect(reply.trace).toMatchObject({ known: ['docs', 'pdf'], skills: ['docs'], connectors: [{ name: 'plugin:emerald:coffre', used: true }, { name: 'link', used: false }] })
+    expect(reply.trace!.files).toHaveLength(2); expect(reply.trace!.files[0]).toMatch(/\.png$/); expect(reply.trace!.files[1]).toBe(join(dir, 'site.html')); expect(reply.trace!.files.every(f => existsSync(f))).toBe(true)
+  })
+  it('forgets permissions when the folder changes', () => { const p = project(true); expect(p.canWrite).toBe(true); expect(db.setProjectFolder(p.id, '/other')).toMatchObject({ canRead: false, canWrite: false }) })
+  it('finds pages, drawings, long code and links in an answer', () => {
+    const long = Array.from({ length: 9 }, (_, i) => `x${i}`).join('\n')
+    expect(pieces(`\`\`\`html\n<title>A/B</title>\n\`\`\`\n\`\`\`ts\nshort\n\`\`\`\n\`\`\`python\n${long}\n\`\`\`\nhttps://claude.ai/artifact/AbC`, 3).map(p => [p.kind, p.name])).toEqual([['site', 'AB.html'], ['code', 'code-5.py'], ['link', 'claude.ai/artifact/AbC']]); expect(['a.HTML', 'b.mp4', 'c.exe', 'd.zip'].map(kindOf)).toEqual(['site', 'video', 'app', 'file'])
+  })
+  it('tells what is new since the last version, once', async () => {
+    expect(changesSince('0.2.0', '0.3.0').map(c => c.version)).toEqual(['0.3.0', '0.2.1']); expect(changesSince('0.3.0', '0.3.0')).toEqual([]); expect(CHANGES[0]!.version).toBe(JSON.parse(readFileSync(join(import.meta.dirname, '../package.json'), 'utf8')).version)
+  })
 })

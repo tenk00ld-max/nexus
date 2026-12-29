@@ -2,16 +2,17 @@ import { BUBBLES, isDark, PANELS, themeVars } from '@nexus/core'
 import { Bot, Brain, FolderKanban, Gem, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plug, Settings2, WandSparkles, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { BuddyLayer } from './components/BuddyLayer.tsx'
-import { Button, Icon, Mark } from './components/ui.tsx'
+import { Launch } from './components/Launch.tsx'
+import { Icon, Mark } from './components/ui.tsx'
 import { explain, useT, type Key } from './i18n.ts'
-import { api, attempt, load, open, useNexus, type View } from './store.ts'
+import { load, open, useNexus, type View } from './store.ts'
 import { Agents } from './views/Agents.tsx'
 import { Integrations } from './views/Integrations.tsx'
 import { Projects } from './views/Projects.tsx'
 import { SettingsView } from './views/Settings.tsx'
 import { Workspace } from './views/Workspace.tsx'
 
-const Later = ({ title, text }: { title: Key; text: Key }) => { const t = useT(); return <div className="flex h-full flex-col justify-center px-12"><h1 className="title text-[2.1rem]">{t(title)}</h1><p className="mt-3 max-w-[52ch] text-[1.1rem]">{t(text)}</p><p className="mt-2 max-w-[52ch] text-muted">{t('laterNote')}</p></div> }
+const Later = ({ title, text }: { title: Key; text: Key }) => { const t = useT(); return <div className="flex h-full flex-col items-start justify-center px-6"><div className="frame px-9 py-8"><h1 className="title text-[2.1rem]">{t(title)}</h1><p className="mt-3 max-w-[52ch] text-[1.1rem]">{t(text)}</p><p className="mt-2 max-w-[52ch] text-muted">{t('laterNote')}</p></div></div> }
 const NAV: { id: View; icon: LucideIcon; later?: boolean }[] = [{ id: 'workspace', icon: MessagesSquare }, { id: 'agents', icon: Bot }, { id: 'brain', icon: Brain, later: true }, { id: 'emerald', icon: Gem, later: true }, { id: 'projects', icon: FolderKanban }, { id: 'skills', icon: WandSparkles, later: true }, { id: 'integrations', icon: Plug }, { id: 'settings', icon: Settings2 }]
 const narrow = matchMedia('(max-width: 760px)')
 
@@ -27,12 +28,6 @@ function Profile({ tight }: { tight: boolean }) {
     {person.photo ? <img alt="" src={person.photo} className="size-8 shrink-0 rounded-full object-cover" /> : <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full bg-secondary font-semibold text-on-secondary">{name[0]!.toUpperCase()}</span>}
     {!tight && <><span className="truncate">{name}</span>{label && <span className="shrink-0 rounded-full border border-secondary/50 px-2 text-[0.8rem] leading-5 font-semibold text-secondary">{label}</span>}</>}
   </button>
-}
-function UpdateCard() {
-  const t = useT(), u = useNexus(s => s.update), [hidden, hide] = useState<string | null>(null)
-  if (!u || !['available', 'downloading', 'ready'].includes(u.state) || hidden === u.state) return null
-  return <div role="status" className="rise absolute top-14 right-4 z-30 w-80 rounded-card border border-secondary/50 bg-surface p-4 shadow-2xl"><p>{t(`v.${u.state}` as Key)} {u.state === 'available' && <b>{u.version}</b>}{u.state === 'downloading' && `${u.percent} %`}</p>
-    {u.state === 'downloading' ? <div className="mt-3 h-1 rounded-full bg-text/10"><div className="h-full rounded-full bg-secondary transition-[width]" style={{ width: `${u.percent}%` }} /></div> : <div className="mt-3 flex gap-2"><Button kind="main" onClick={() => attempt(api.installUpdate())}>{t(u.state === 'ready' ? 'restart' : 'download')}</Button><Button kind="quiet" onClick={() => hide(u.state)}>{t('notNow')}</Button></div>}</div>
 }
 function Shell() {
   const t = useT(), { view, settings: { theme, language, buddy }, notice } = useNexus(), [folded, setFolded] = useState(() => localStorage.folded === '1'), [small, setSmall] = useState(narrow.matches), tight = folded || small
@@ -54,7 +49,7 @@ function Shell() {
     </nav>
     {buddy.enabled && <BuddyLayer />}
     <main className="min-w-0 flex-1">{view === 'workspace' ? <Workspace /> : view === 'agents' ? <Agents /> : view === 'projects' ? <Projects /> : view === 'integrations' ? <Integrations /> : view === 'settings' ? <SettingsView /> : <Later title={view} text={`${view}Later`} />}</main>
-    <UpdateCard />
-    {problem && <div role="alert" className="rise absolute right-4 bottom-4 z-30 flex max-w-md items-start gap-3 rounded-card border border-accent/50 bg-surface py-3 pr-2 pl-4 shadow-2xl"><div>{problem.text}{problem.detail && <p className="text-[0.88rem] text-muted">{problem.detail}</p>}</div><Icon label={t('close')} onClick={() => useNexus.setState({ notice: null })}><X size={15} /></Icon></div>}
+    <Launch />
+    {problem && <div role="alert" className="rise absolute right-4 bottom-4 z-30 flex max-w-md items-start gap-3 rounded-card border border-accent/50 bg-solid/90 backdrop-blur-xl py-3 pr-2 pl-4 shadow-2xl"><div>{problem.text}{problem.detail && <p className="text-[0.88rem] text-muted">{problem.detail}</p>}</div><Icon label={t('close')} onClick={() => useNexus.setState({ notice: null })}><X size={15} /></Icon></div>}
   </div>
 }

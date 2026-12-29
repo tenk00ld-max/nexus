@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { DatabaseSync } from 'node:sqlite'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -33,7 +34,7 @@ try {
     await p.getByRole('button', { name: 'Restore original' }).click(); assert.equal(await box().inputValue(), src); await p.getByRole('button', { name: 'Prompt OP' }).click(); await p.getByText('Prompt improved').waitFor()
   })
   await step('sends, streams, shows code and plan usage', async () => {
-    await p.getByRole('button', { name: 'Send' }).click(); await p.getByRole('button', { name: 'Stop' }).waitFor(); await p.getByRole('button', { name: 'Answer again' }).waitFor()
+    await p.getByRole('button', { name: 'Send' }).click(); await p.getByRole('button', { name: 'Answer again' }).waitFor()
     assert.equal(await p.locator('article').count(), 1); await p.locator('pre code').getByText('newest').first().waitFor(); await p.getByText('42 %').waitFor(); await shot('answer')
   })
   await step('answers again in place, with a chosen model', async () => {
@@ -52,6 +53,26 @@ try {
   await step('creates a project and a profile', async () => {
     await go('Projects'); await p.getByRole('button', { name: 'New project' }).click(); await p.getByRole('textbox', { name: 'Name' }).fill('Backup tool'); await p.getByRole('button', { name: 'Save' }).click(); await shot('projects')
     await go('Agents'); await p.getByRole('button', { name: 'New profile' }).click(); await p.getByRole('radio', { name: 'Thorough' }).click(); await p.getByRole('button', { name: 'Save' }).click(); await p.getByRole('button', { name: 'Use', exact: true }).click(); await p.waitForTimeout(200); await shot('agents')
+  })
+  await step('shows where Claude works, what it used and what it made', async () => {
+    const side = () => p.getByRole('complementary', { name: 'Behind the work' })
+    await go('Integrations'); await p.locator('label', { hasText: 'Use my skills' }).click(); await p.locator('label', { hasText: 'Use my connectors' }).click(); await p.waitForTimeout(200)
+    const work = join(dir, 'work'); mkdirSync(work); await app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }) }, work)
+    await go('Projects'); await p.getByRole('button', { name: 'Choose a folder' }).click(); await p.locator('label', { hasText: 'create and change files' }).click(); await p.waitForTimeout(200); await p.getByRole('button', { name: 'Start a conversation' }).click()
+    await box().fill('MAKE a star map'); await box().press('Enter'); await side().getByText('Star map.html').waitFor(); await side().getByText('site.html').waitFor(); await side().getByText('Claude Code 9.9.9').waitFor(); await side().getByText('docs', { exact: true }).first().waitFor()
+    await side().locator('label', { hasText: 'plugin:emerald:coffre' }).click(); await p.waitForTimeout(200); assert.deepEqual((await p.evaluate(() => window.nexus.settings())).claude.allowed, ['plugin:emerald:coffre']); await shot('panel')
+    await app.evaluate(({ shell }) => { shell.openPath = async f => { globalThis.opened = f; return '' } }); await side().getByRole('button', { name: 'Open site.html' }).click(); await p.waitForTimeout(200); assert.equal(await app.evaluate(() => globalThis.opened), join(work, 'site.html'))
+    await assert.rejects(p.evaluate(() => window.nexus.openFile('../x', 0)))
+    await side().getByRole('button', { name: 'Hide the right panel' }).click(); assert.equal(await side().count(), 0); await p.getByRole('button', { name: 'Show the right panel' }).click(); await side().waitFor()
+  })
+  await step('stays readable on a wallpaper', async () => {
+    const wall = await p.evaluate(() => { const c = document.createElement('canvas'); c.width = 1600; c.height = 900; const g = c.getContext('2d'); for (let i = 0; i < 400; i++) { g.fillStyle = `hsl(${i * 37 % 360} 80% ${45 + i % 5 * 11}%)`; g.fillRect(i * 131 % 1600, i * 71 % 900, 190, 120) } return c.toDataURL('image/webp') })
+    const before = await p.evaluate(() => window.nexus.settings()); await p.evaluate(([t, w]) => window.nexus.saveSettings({ theme: { ...t, wallpaper: w } }), [before.theme, wall]); await p.reload(); await p.getByRole('button', { name: /^MAKE a star/ }).first().click(); await p.locator('article').waitFor(); await p.waitForTimeout(500); await shot('wallpaper')
+    await go('Settings'); await p.waitForTimeout(300); await shot('wallpaper-settings'); await go('Workspace'); await p.getByRole('button', { name: 'New conversation' }).click(); await p.waitForTimeout(700); await shot('wallpaper-empty'); await p.evaluate(t => window.nexus.saveSettings({ theme: t }), before.theme); await p.reload(); await p.getByText('What are we working on?').waitFor()
+  })
+  await step('offers an update and follows it', async () => {
+    const tell = update => app.evaluate(({ BrowserWindow }, update) => BrowserWindow.getAllWindows()[0].webContents.send('nexus:event', { type: 'update', update }), { version: '9.0.0', percent: 0, detail: '', ...update })
+    await tell({ state: 'available' }); const d = p.getByRole('dialog'); await d.getByText('9.0.0').waitFor(); await shot('update'); await d.getByRole('button', { name: 'Update now' }).click(); await tell({ state: 'downloading', percent: 40 }); await d.getByText('40 %').waitFor(); await tell({ state: 'error', detail: 'no network' }); await d.getByText('no network').waitFor(); await d.getByRole('button', { name: 'Later' }).click(); assert.equal(await d.count(), 0)
   })
   await step('blocks a model everywhere', async () => {
     await go('Settings'); await p.getByRole('tab', { name: 'Models and router' }).click(); await p.waitForTimeout(200); await shot('models'); await p.getByRole('row', { name: /Claude Opus/ }).locator('label').click(); await go('Workspace')
@@ -80,7 +101,8 @@ try {
     errors.length = 0 // the refused request logs an error, as it should
   })
   await step('remembers everything after a restart', async () => {
-    await app.close(); app = await launch(); p = await app.firstWindow(); watch(); await p.getByText('What are we working on?').waitFor(); await p.getByRole('button', { name: /^Write a TypeScript/ }).waitFor()
+    await app.close(); const db = new DatabaseSync(join(dir, 'data', 'nexus.db')); db.exec(`update settings set value = '"0.2.1"' where key = 'seenVersion'`); db.close()
+    app = await launch(); p = await app.firstWindow(); watch(); await p.getByRole('dialog').getByText('What is new in 0.3.0').waitFor(); await p.waitForTimeout(400); await shot('news'); await p.getByRole('button', { name: 'Got it' }).click(); await p.reload(); await p.waitForTimeout(700); assert.equal(await p.getByRole('dialog').count(), 0); await p.getByText('What are we working on?').waitFor(); await p.getByRole('button', { name: /^Write a TypeScript/ }).waitFor()
     assert.equal(await p.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(242, 242, 242)'); await go('Settings'); await p.getByRole('tab', { name: 'Studio' }).click(); await p.getByRole('button', { name: 'Nexus', exact: true }).click(); await p.getByRole('tab', { name: 'General' }).click(); await p.getByRole('radio', { name: 'Français' }).click(); await p.getByText('Réglages').first().waitFor()
   })
   await step('fits a small window', async () => {

@@ -1,10 +1,12 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { basename, extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, type OpenDialogOptions } from 'electron'
 import updater from 'electron-updater'
 import { parseTheme } from '@nexus/core'
 import { METHODS, type ChatEvent, type NexusApi, type Settings } from '../shared/api.ts'
+import { changesSince } from '../shared/changes.ts'
+import { kindOf } from '../shared/made.ts'
 import { Chat } from './chat.ts'
 import { claudeCode } from './claude-code.ts'
 import { Database } from './db.ts'
@@ -22,17 +24,24 @@ const ours = (url: string) => devUrl ? url.startsWith(devUrl) : url.split(/[?#]/
 
 function start() {
   const folder = app.getPath('userData'), emptyFolder = join(folder, 'chat'); mkdirSync(emptyFolder, { recursive: true })
-  const db = new Database(join(folder, 'nexus.db'))
+  const db = new Database(join(folder, 'nexus.db')), version = app.getVersion()
+  // Versions before 0.3.0 did not write down which one they were.
+  const used = db.setting('language') !== undefined || db.setting('theme') !== undefined || db.conversations().length > 0
+  let from = (db.setting('seenVersion') as string | undefined) ?? (used ? '0.1.0' : version); db.saveSetting('seenVersion', from)
   const read = (): Settings => { const s = defaults(app.getLocale().startsWith('fr') ? 'fr' : 'en') as any; for (const k of Object.keys(s)) { const v = db.setting(k); if (v !== undefined) s[k] = v } return revive(s) }
   let settings = read()
   const save = (patch: Partial<Settings>) => { for (const [k, v] of Object.entries(patch)) db.saveSetting(k, v); return settings = { ...settings, ...patch } }
   const emit = (e: ChatEvent) => win?.webContents.send('nexus:event', e)
-  const updates = new Updates(updater.autoUpdater, app.isPackaged ? __REPOSITORY__ : '', update => emit({ type: 'update', update }))
+  const updates = new Updates(updater.autoUpdater, app.isPackaged ? __REPOSITORY__ : '', update => emit({ type: 'update', update }), () => chat.busy)
   const bar = () => { const c = settings.theme.colors; return { color: '#00000000', symbolColor: c.text, height: 44 } }
   const providers = [claudeCode({ path: () => settings.claudePath, emptyFolder }), ollama(() => settings.ollamaUrl)]
   const chat = new Chat(db, providers, () => settings, emit), fr = () => settings.language === 'fr'
   const open = async (o: OpenDialogOptions) => (await dialog.showOpenDialog(win!, o)).filePaths[0]
   const write = async (name: string, data: unknown) => { const { filePath } = await dialog.showSaveDialog(win!, { defaultPath: name, filters: [{ name: 'JSON', extensions: ['json'] }] }); if (!filePath) return false; writeFileSync(filePath, JSON.stringify(data, null, 2)); return true }
+  // 0.3.0 brought glass to every surface: a look saved before gets it once.
+  if (!db.setting('glass')) { db.saveSetting('glass', true); const t = settings.theme; if (db.setting('theme') !== undefined && t.panels === 'solid') { const clear = (x: typeof t) => x.panels === 'solid' ? { ...x, panels: 'glass' as const, transparency: Math.max(30, x.transparency) } : x; save({ theme: clear(t), themes: settings.themes.map(clear) }) } }
+  const made = (id: string, i: number) => { const f = db.message(String(id)).trace?.files[i]; if (!f || !existsSync(f)) throw new Error('file-gone'); return f }
+  const MIME: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.mp4': 'video/mp4', '.webm': 'video/webm' }
   const sure = async (message: string, yes: string) => (await dialog.showMessageBox(win!, { type: 'warning', message, buttons: [fr() ? 'Annuler' : 'Cancel', yes], defaultId: 0, cancelId: 0 })).response === 1
 
   const api: NexusApi = {
@@ -54,7 +63,14 @@ function start() {
     exportTheme: t => write(`${parseTheme(t).name}.nexus-theme.json`, parseTheme(t)),
     async importTheme() { const f = await open({ properties: ['openFile'], filters: [{ name: 'NEXUS', extensions: ['json'] }] }); return f ? parseTheme(JSON.parse(readFileSync(f, 'utf8'))) : null },
     exportData: () => write('nexus-data.json', { app: 'NEXUS', version: app.getVersion(), ...db.dump(), settings }),
-    async eraseData() { if (!await sure(fr() ? 'Effacer toutes les conversations, tous les projets et tous les réglages de ce PC ? C’est définitif.' : 'Erase every conversation, project and setting on this PC? This cannot be undone.', fr() ? 'Tout effacer' : 'Erase everything')) return false; chat.stopAll(); db.erase(); settings = read(); return true },
+    async eraseData() { if (!await sure(fr() ? 'Effacer toutes les conversations, tous les projets et tous les réglages de ce PC ? C’est définitif.' : 'Erase every conversation, project and setting on this PC? This cannot be undone.', fr() ? 'Tout effacer' : 'Erase everything')) return false; chat.stopAll(); db.erase(); from = version; db.saveSetting('seenVersion', version); db.saveSetting('glass', true); settings = read(); return true },
+    async fileData(id, i) { const f = made(id, i), mime = MIME[extname(f).toLowerCase()]; return mime && statSync(f).size < 40e6 ? `data:${mime};base64,${readFileSync(f).toString('base64')}` : null },
+    // Pages, pictures and videos open in their usual program. Anything that could run is only shown in its folder.
+    async openFile(id, i) { const f = made(id, i); if (['site', 'image', 'video'].includes(kindOf(f)) || /\.(txt|md|pdf|csv)$/i.test(f)) { const e = await shell.openPath(f); if (e) throw new Error(e) } else shell.showItemInFolder(f) },
+    showFile: (id, i) => shell.showItemInFolder(made(id, i)),
+    async openPage(html) { const f = join(emptyFolder, 'preview.html'); writeFileSync(f, String(html).slice(0, 5e6)); const e = await shell.openPath(f); if (e) throw new Error(e) },
+    async saveText(name, text) { const { filePath } = await dialog.showSaveDialog(win!, { defaultPath: basename(String(name)) }); if (!filePath) return false; writeFileSync(filePath, String(text)); return true },
+    news: () => changesSince(from, version), newsSeen: () => { from = version; db.saveSetting('seenVersion', version) },
     fetchSkin: p => fetchSkin(String(p)), updateState: () => updates.state, checkForUpdate: () => updates.check(), installUpdate: () => updates.install(),
     about: () => ({ version: app.getVersion(), dataFolder: folder })
   }

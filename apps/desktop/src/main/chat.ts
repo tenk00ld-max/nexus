@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { allowed, localModelInstruction, personalityPrompt, route, DEFAULT_PERSONALITY, type Mode, type Model } from '@nexus/core'
-import type { Attachment, ChatEvent, Message, SendRequest, Settings } from '../shared/api.ts'
+import type { Attachment, ChatEvent, Message, SendRequest, Settings, Trace } from '../shared/api.ts'
 import type { Database } from './db.ts'
 import { ProviderError, type Provider, type Turn } from './provider.ts'
 
@@ -44,6 +44,7 @@ export class Chat {
     for (const m of all) if (m.seq > asked.seq) this.db.deleteMessage(m.id)
     this.db.setSession(conversationId, null); void this.answer(conversationId, asked, chosen)
   }
+  get busy() { return this.running.size > 0 }
   stop(id: string) { this.running.get(id)?.abort() }
   stopAll() { for (const c of this.running.values()) c.abort() }
 
@@ -84,11 +85,13 @@ export class Chat {
     const personality = s.personalities.find(p => p.id === s.personalityId) ?? DEFAULT_PERSONALITY
     const system = personalityPrompt(personality) + (s.person.name ? `\nThe person is called ${s.person.name}.` : '') + (project ? `\n\nCurrent project: ${project.name}\n${project.notes}` : '')
     const past = this.db.messages(id).filter(m => m.seq < asked.seq && m.text), base = { model: model.ref, system, message: turn(asked), signal, onText }
+    const onTrace = (trace: Trace) => { reply.trace = trace; this.db.saveMessage(reply); this.emit({ type: 'trace', conversationId: id, messageId: reply.id, trace }) }
+    if (model.provider !== 'claude-code') onTrace({ program: 'Ollama', version: null, folder: null, tools: [], known: [], skills: [], connectors: [], files: [] })
     if (model.provider !== 'claude-code') return provider.chat({ ...base, history: past.map(turn) })
-    const folder = project?.canRead ? project.folder : null, onUsage = (usage: import('../shared/api.ts').PlanUsage[]) => this.emit({ type: 'usage', usage })
-    const start = async () => { const session = randomUUID(); await provider.chat({ ...base, folder, onUsage, history: past.map(turn), session: { id: session, resume: false } }); this.db.setSession(id, session, reply.seq) }
+    const folder = project?.canRead ? project.folder : null, extras = s.claude, write = !!project?.canWrite, onUsage = (usage: import('../shared/api.ts').PlanUsage[]) => this.emit({ type: 'usage', usage })
+    const start = async () => { const session = randomUUID(); await provider.chat({ ...base, folder, write, extras, onTrace, onUsage, history: past.map(turn), session: { id: session, resume: false } }); this.db.setSession(id, session, reply.seq) }
     if (!c.session) return start()
-    try { await provider.chat({ ...base, folder, onUsage, history: past.filter(m => m.seq > c.seen).map(turn), session: { id: c.session, resume: true } }); this.db.setSession(id, c.session, reply.seq) }
+    try { await provider.chat({ ...base, folder, write, extras, onTrace, onUsage, history: past.filter(m => m.seq > c.seen).map(turn), session: { id: c.session, resume: true } }); this.db.setSession(id, c.session, reply.seq) }
     catch (e) { if (e instanceof ProviderError && e.code === 'session-lost') return start(); throw e }
   }
 

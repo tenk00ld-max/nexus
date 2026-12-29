@@ -56,6 +56,7 @@ api.onEvent(e => {
   const s = get()
   // The buddy follows whichever answer is moving, on screen or not.
   if (e.type === 'delta') { if (s.mood !== 'write') set({ mood: 'write' }) } else if (e.type === 'message' && e.message.role === 'assistant') set({ mood: ({ streaming: e.message.text ? 'write' : 'think', done: 'happy', error: 'sad', stopped: 'free' } as const)[e.message.status] })
+  if (e.type === 'trace') { if (e.conversationId === s.active) set({ messages: s.messages.map(m => m.id === e.messageId ? { ...m, trace: e.trace } : m) }); return }
   if (e.type === 'usage') set({ usage: e.usage })
   else if (e.type === 'update') set({ update: e.update })
   else if (e.type === 'conversation') { set({ conversations: [e.conversation, ...s.conversations.filter(c => c.id !== e.conversation.id)].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt) }); if (s.settings.theme.sounds) chime() }

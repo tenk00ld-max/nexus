@@ -12,12 +12,15 @@ const MIGRATIONS = [`
     role text not null, text text not null, attachments text not null default '[]', model text, status text not null, error text, created_at integer not null) strict;
   create index messages_by_conversation on messages(conversation_id, seq);
   create table routes (id integer primary key autoincrement, at integer not null, conversation_id text not null, model_id text not null, how text not null, task text not null, complexity real not null, reasons text not null) strict;
+`, `
+  alter table messages add column trace text;
+  alter table projects add column can_write integer not null default 0;
 `]
 
 type Row = Record<string, any>
-const toMessage = (r: Row): Message => ({ id: r.id, seq: r.seq, conversationId: r.conversation_id, role: r.role, text: r.text, attachments: JSON.parse(r.attachments), model: r.model, status: r.status, error: r.error, createdAt: r.created_at })
+const toMessage = (r: Row): Message => ({ id: r.id, seq: r.seq, conversationId: r.conversation_id, role: r.role, text: r.text, attachments: JSON.parse(r.attachments), model: r.model, status: r.status, error: r.error, createdAt: r.created_at, trace: r.trace ? JSON.parse(r.trace) : null })
 const toConversation = (r: Row): Conversation => ({ id: r.id, title: r.title, projectId: r.project_id, pinned: !!r.pinned, updatedAt: r.updated_at })
-const toProject = (r: Row): Project => ({ id: r.id, name: r.name, notes: r.notes, folder: r.folder, canRead: !!r.can_read, createdAt: r.created_at })
+const toProject = (r: Row): Project => ({ id: r.id, name: r.name, notes: r.notes, folder: r.folder, canRead: !!r.can_read, canWrite: !!r.can_write, createdAt: r.created_at })
 
 export class Database {
   private db: DatabaseSync
@@ -53,24 +56,25 @@ export class Database {
     return this.all("select distinct c.id from conversations c left join messages m on m.conversation_id = c.id where c.title like ? escape '\\' or m.text like ? escape '\\'", like, like).map(r => r.id as string)
   }
 
+  message(id: string) { const r = this.one('select * from messages where id = ?', id); if (!r) throw new Error('file-gone'); return toMessage(r) }
   messages(conversationId: string) { return this.all('select * from messages where conversation_id = ? order by seq', conversationId).map(toMessage) }
   addMessage(m: { conversationId: string; role: Message['role']; text: string; attachments?: Attachment[]; model?: string | null; status: Message['status'] }) {
     const id = randomUUID()
     this.run('insert into messages (id, conversation_id, role, text, attachments, model, status, created_at) values (?, ?, ?, ?, ?, ?, ?, ?)', id, m.conversationId, m.role, m.text, JSON.stringify(m.attachments ?? []), m.model ?? null, m.status, Date.now())
     return toMessage(this.one('select * from messages where id = ?', id)!)
   }
-  saveMessage(m: Message) { this.run('update messages set text = ?, model = ?, status = ?, error = ? where id = ?', m.text, m.model, m.status, m.error, m.id) }
+  saveMessage(m: Message) { this.run('update messages set text = ?, model = ?, status = ?, error = ?, trace = ? where id = ?', m.text, m.model, m.status, m.error, m.trace && JSON.stringify(m.trace), m.id) }
   deleteMessage(id: string) { this.run('delete from messages where id = ?', id) }
 
   projects() { return this.all('select * from projects order by name collate nocase').map(toProject) }
   project(id: string) { const r = this.one('select * from projects where id = ?', id); if (!r) throw new Error('project-not-found'); return toProject(r) }
-  saveProject(p: { id?: string; name: string; notes: string; canRead: boolean }) {
+  saveProject(p: { id?: string; name: string; notes: string; canRead: boolean; canWrite?: boolean }) {
     const id = p.id ?? randomUUID(), name = p.name.trim().slice(0, 80); if (!name) throw new Error('name-required')
-    if (p.id) { this.project(id); this.run('update projects set name = ?, notes = ?, can_read = ? where id = ?', name, p.notes.slice(0, 20000), Number(p.canRead), id) }
-    else this.run('insert into projects (id, name, notes, can_read, created_at) values (?, ?, ?, ?, ?)', id, name, p.notes.slice(0, 20000), Number(p.canRead), Date.now())
+    if (p.id) { this.project(id); this.run('update projects set name = ?, notes = ?, can_read = ?, can_write = ? where id = ?', name, p.notes.slice(0, 20000), Number(!!p.canRead || !!p.canWrite), Number(!!p.canWrite), id) }
+    else this.run('insert into projects (id, name, notes, can_read, can_write, created_at) values (?, ?, ?, ?, ?, ?)', id, name, p.notes.slice(0, 20000), Number(!!p.canRead || !!p.canWrite), Number(!!p.canWrite), Date.now())
     return this.project(id)
   }
-  setProjectFolder(id: string, folder: string | null) { this.run('update projects set folder = ? where id = ?', folder, id); return this.project(id) }
+  setProjectFolder(id: string, folder: string | null) { this.run('update projects set folder = ?, can_read = 0, can_write = 0 where id = ?', folder, id); return this.project(id) }
   deleteProject(id: string) { this.run('delete from projects where id = ?', id) }
 
   addRoute(r: Omit<RouteRecord, 'id' | 'at'>) { this.run('insert into routes (at, conversation_id, model_id, how, task, complexity, reasons) values (?, ?, ?, ?, ?, ?, ?)', Date.now(), r.conversationId, r.modelId, r.how, r.task, r.complexity, JSON.stringify(r.reasons)) }

@@ -1,5 +1,5 @@
 import type { Model, ProviderId } from '@nexus/core'
-import type { Attachment, PlanUsage, ProviderStatus } from '../shared/api.ts'
+import type { Attachment, PlanUsage, ProviderStatus, Settings, Trace } from '../shared/api.ts'
 
 export interface Turn { role: 'user' | 'assistant'; text: string; attachments: Attachment[] }
 export interface ChatRequest {
@@ -7,11 +7,13 @@ export interface ChatRequest {
   /** Everything said before `message`. A provider that keeps its own session only gets what it has not seen. */
   history: Turn[]; message: Turn
   session?: { id: string; resume: boolean }
-  /** Folder the person opened to this conversation, read only. */
-  folder?: string | null
+  /** Folder the person opened to this conversation. Reading only, unless `write`. */
+  folder?: string | null; write?: boolean
+  extras?: Settings['claude']
   signal: AbortSignal
   onText(delta: string): void
   onUsage?(u: PlanUsage[]): void
+  onTrace?(t: Trace): void
 }
 export interface Provider {
   id: ProviderId
