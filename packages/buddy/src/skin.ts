@@ -12,6 +12,9 @@ export async function loadSkin(src: string): Promise<Skin> {
   const s = i.width / 64; if (!Number.isInteger(s) || s < 1 || s > 8 || (i.height !== i.width && i.height !== i.width / 2)) throw new Error('not-a-skin')
   const { c, g } = sheet(i.width); g.drawImage(i, 0, 0)
   if (i.height === i.width) return { image: c, slim: g.getImageData(54 * s, 20 * s, 1, 1).data[3] === 0 }
+  // Some old files have no transparency, so the hat is a solid block. Minecraft hides it, and so does this.
+  const hat = g.getImageData(32 * s, 0, 32 * s, 16 * s).data; let solid = true; for (let k = 3; k < hat.length; k += 4) if (hat[k]! < 128) { solid = false; break }
+  if (solid) g.clearRect(32 * s, 0, 32 * s, 16 * s)
   // Skins from before 2014 have one arm and one leg: the other side is their mirror image.
   for (const [from, to] of [[PARTS.rightArm, PARTS.leftArm], [PARTS.rightLeg, PARTS.leftLeg]] as const) {
     const a = faces(from), b = faces(to)
