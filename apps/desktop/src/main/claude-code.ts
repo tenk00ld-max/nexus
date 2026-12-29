@@ -123,3 +123,13 @@ export function claudeCode(o: { path: () => string | null; emptyFolder: string }
     }
   }
 }
+
+
+/** Opens a separate Windows terminal and starts Claude's official interactive sign-in. */
+export function connectClaude() {
+  if (process.platform !== 'win32') throw new Error('guided-sign-in-windows-only')
+  const terminal = spawn('cmd.exe', ['/d', '/c', 'start', 'NEXUS - Connexion Claude', 'cmd.exe', '/k', 'claude auth login'], {
+    detached: true, stdio: 'ignore', windowsHide: false
+  })
+  terminal.unref()
+}
