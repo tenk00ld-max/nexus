@@ -84,7 +84,7 @@ try {
     assert.equal(await p.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(242, 242, 242)'); await go('Settings'); await p.getByRole('tab', { name: 'Studio' }).click(); await p.getByRole('button', { name: 'Nexus', exact: true }).click(); await p.getByRole('tab', { name: 'General' }).click(); await p.getByRole('radio', { name: 'Français' }).click(); await p.getByText('Réglages').first().waitFor()
   })
   await step('fits a small window', async () => {
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(480, 760)); await p.getByRole('navigation').getByRole('button').first().click(); await p.waitForTimeout(700); await shot('small'); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.unmaximize(); w.setSize(480, 760) }); await p.getByRole('navigation').getByRole('button').first().click(); await p.waitForTimeout(700); await shot('small'); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   })
   assert.deepEqual(errors, []); assert.ok(!readFileSync(join(dir, 'log'), 'utf8').includes('"Bash'))
   console.log('all good')

@@ -78,7 +78,7 @@ export function startSpace(): Space {
     const b = about.getBoundingClientRect(); if (b.bottom < -50 || b.top > innerHeight) return
     const p = clamp(-b.top / (b.height - innerHeight)), enter = clamp(1 - b.top / innerHeight), box = stage.getBoundingClientRect(), hx = at.x - box.left, hy = at.y - box.top
     debris.forEach((el, i) => {
-      const a0 = i / debris.length * Math.PI * 2 + 0.5, far = Math.max(at.r * 2.6, Math.min(innerWidth * 0.27, 400)), f = clamp((p * 1.9 - 0.06 - i * 0.075) / 0.62), fall = f * f * f, d = mix(far * (0.82 + (i * 37 % 10) / 28), 0, fall), a = a0 + performance.now() / 22000 + fall * 5.5
+      const a0 = i / debris.length * Math.PI * 2 + 0.5, far = Math.max(at.r * 2.6, Math.min(innerWidth * 0.27, 760)), f = clamp((p * 1.9 - 0.06 - i * 0.075) / 0.62), fall = f * f * f, d = mix(far * (0.82 + (i * 37 % 10) / 28), 0, fall), a = a0 + performance.now() / 22000 + fall * 5.5
       const x = hx + Math.cos(a) * d * (narrow.matches ? 0.85 : 1), y = hy + Math.sin(a) * d * 0.74, tide = smooth((f - 0.55) / 0.45), dir = Math.atan2(hy - y, hx - x)
       el.style.opacity = String(clamp(enter * 2 - 0.9) * clamp((1 - f) * 9)); el.style.transform = `translate(${x}px,${y}px) translate(-50%,-50%) rotate(${dir * tide}rad) scale(${(1 - fall) * (1 + tide * 1.5)},${(1 - fall) * (1 - tide * 0.55)}) rotate(${(i % 2 ? 1 : -1) * (3 + fall * 25)}deg)`
     })
