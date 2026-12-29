@@ -8,7 +8,7 @@ import { METHODS, type ChatEvent, type NexusApi, type Settings } from '../shared
 import { changesSince } from '../shared/changes.ts'
 import { kindOf } from '../shared/made.ts'
 import { Chat } from './chat.ts'
-import { claudeCode } from './claude-code.ts'
+import { claudeCode, connectClaude } from './claude-code.ts'
 import { Database } from './db.ts'
 import { ollama } from './ollama.ts'
 import { checkPatch, defaults, revive } from './settings.ts'
@@ -48,6 +48,7 @@ function start() {
     settings: () => settings,
     saveSettings: p => { const s = save(checkPatch(p)); if (p.theme) win?.setTitleBarOverlay?.(bar()); return s },
     async pickClaude() { const f = await open({ properties: ['openFile'], filters: process.platform === 'win32' ? [{ name: 'Claude Code', extensions: ['exe', 'cmd'] }] : [] }); return f ? save({ claudePath: f }) : settings },
+    async connectClaude() { connectClaude() },
     forgetClaude: () => save({ claudePath: null }),
     status: () => Promise.all(providers.map(p => settings.integrations[p.id] ? p.status() : { id: p.id, state: 'off' as const, detail: '', version: null })),
     models: () => chat.models(),
