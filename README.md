@@ -31,10 +31,10 @@ To add an AI, write a `Provider` (`apps/desktop/src/main/provider.ts`) and list 
 
 ## Before going public
 0. The installer is made by the "Windows installer" workflow; it could not be finished on Linux. Raise the version in `apps/desktop/package.json`, then start the workflow from the Actions tab: a draft release opens with the installer and the files the update check needs. Publish it by hand.
-1. Fill `apps/site/src/config.ts` (contact, publisher; the host is filled when the Site workflow builds).
+1. Fill `apps/site/src/config.ts` (contact, publisher; the host is filled by the build for Render or GitHub Pages).
 2. Try the installer on a real Windows PC. It is not signed, so SmartScreen will warn.
 3. Read Anthropic's current terms on starting Claude Code from another app.
-4. Publish a release, then run the Site workflow.
+4. Publish a release, then put the site online. On Render: New, Blueprint, pick this repository; `render.yaml` holds every setting, and each push to `main` updates the site. The Site workflow does the same on GitHub Pages.
 
 ## Not built yet
 Brain, Emerald, Link, agents working together, MCP, Skills.

@@ -1,0 +1,17 @@
+# Render reads this file: the site is built from the repository and goes online at every push to main.
+services:
+  - type: web
+    runtime: static
+    name: nexus
+    buildCommand: npm ci --include=dev && npm run site:build
+    staticPublishPath: apps/site/dist
+    buildFilter:
+      paths: [apps/site/**, packages/**, package.json, package-lock.json, render.yaml]
+    headers:
+      - { path: /assets/*, name: Cache-Control, value: 'public, max-age=31536000, immutable' }
+      - { path: /*, name: X-Content-Type-Options, value: nosniff }
+    envVars:
+      - { key: NODE_VERSION, value: '22' }
+      - { key: ELECTRON_SKIP_BINARY_DOWNLOAD, value: '1' }
+      - { key: VITE_GITHUB_REPOSITORY, value: tenk00ld-max/nexus }
+      - { key: VITE_ON_RENDER, value: '1' }
