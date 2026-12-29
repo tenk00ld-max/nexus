@@ -7,10 +7,11 @@ describe('theme', () => {
   it('fills in missing settings', () => expect(parseTheme({ name: 'x', colors: { accent: '#00ff00' } })).toMatchObject({ name: 'x', colors: { accent: '#00FF00', bg: '#080808' } }))
   it.each([
     [{ colors: { bg: 'red;} body{display:none' } }], [{ font: 'x"; } * { color: red' }], [{ wallpaper: 'https://spy.example/a.png' }],
-    [{ wallpaper: 'data:image/svg+xml;base64,AAAA' }], [{ textSize: 900 }], ['nope'], [null], [[]]
+    [{ wallpaper: 'data:image/svg+xml;base64,AAAA' }], [{ textSize: 900 }], [{ wallpaperBlur: 41 }], [{ wallpaperLight: 0 }], ['nope'], [null], [[]]
   ])('rejects %j', bad => expect(() => parseTheme(bad)).toThrow())
   it.each(BUILT_IN_THEMES)('$name is valid and easy to read', t => { expect(parseTheme(t)).toEqual(t); for (const c of [t.colors.text, t.colors.muted]) for (const b of [t.colors.bg, t.colors.panel, t.colors.surface]) expect(contrast(c, b)).toBeGreaterThan(4.5) })
   it('gives an older theme a second colour', () => expect(parseTheme({ colors: { glow: '#123456' } }).colors.secondary).toBe('#123456'))
+  it('gives a theme from before 0.4 the wallpaper it had', () => expect(parseTheme({ name: 'old' })).toMatchObject({ wallpaperBlur: 0, wallpaperLight: 45 }))
   it('measures contrast', () => expect(contrast('#000000', '#FFFFFF')).toBeCloseTo(21, 1))
   it('gives CSS variables', () => expect(themeVars(NEXUS_THEME)['--accent']).toBe('#FF7628'))
 })

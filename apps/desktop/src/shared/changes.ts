@@ -2,6 +2,13 @@ import type { News } from './api.ts'
 
 /** Newest first. Written for people, shown once after an update. Add an entry with every version. */
 export const CHANGES: News[] = [
+  { version: '0.4.0', items: [
+    ['The black hole bends your wallpaper: the picture curves round it and folds into a ring of light.', 'Le trou noir déforme ton fond d’écran : l’image se courbe autour de lui et se replie en anneau de lumière.'],
+    ['Wallpaper blur and brightness, in Settings, Studio. Hold a slider and the page steps aside to show the result.', 'Flou et luminosité du fond d’écran, dans Réglages, Studio. Garde un curseur appuyé : la page s’efface pour montrer le résultat.'],
+    ['The left bar is gone. Its pages open from the gear, next to your name.', 'La barre de gauche a disparu. Ses pages s’ouvrent depuis l’engrenage, à côté de ton nom.'],
+    ['Your buddy climbs walls and message bubbles, hangs from edges, talks now and then, and no longer stands on air.', 'Ton buddy grimpe aux bords et aux bulles, se pend, parle de temps en temps, et ne flotte plus.'],
+    ['Drop-down lists in the NEXUS look, and new animations everywhere.', 'Des menus déroulants au style de NEXUS, et de nouvelles animations partout.']
+  ] },
   { version: '0.3.0', items: [
     ['A panel on the right shows where Claude works, the skills and connectors it uses, and everything it made.', 'Un panneau à droite montre où Claude travaille, les skills et connecteurs qu’il utilise, et tout ce qu’il a produit.'],
     ['Claude Code can use your own skills and connectors, once you allow them.', 'Claude Code peut utiliser tes skills et tes connecteurs, quand tu les autorises.'],

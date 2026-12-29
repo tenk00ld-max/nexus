@@ -23,7 +23,7 @@ function Item({ m }: { m: Made }) {
       {m.file ? <Icon label={`${t('showInFolder')} ${m.name}`} onClick={() => attempt(api.showFile(...m.file!))}><FolderOpen size={15} /></Icon> : m.kind !== 'link' && <Icon label={`${t('saveAs')} ${m.name}`} onClick={() => attempt(api.saveText(m.name, m.text!))}><Download size={15} /></Icon>}</div></li>
 }
 /** Where the AI works, what it used and what it made. Only what the program itself reported. */
-export function Panel({ onClose }: { onClose: () => void }) {
+export function Panel({ open, flipped, onClose }: { open: boolean; flipped: boolean; onClose: () => void }) {
   const t = useT(), { messages, settings: { claude }, models } = useNexus(), answers = messages.filter(m => m.role === 'assistant'), last = answers.at(-1), trace = answers.findLast(m => m.trace)?.trace
   const skills = [...new Set(answers.flatMap(m => m.trace?.skills ?? []))], used = new Set(answers.flatMap(m => m.trace?.connectors.filter(c => c.used).map(c => c.name) ?? [])), isClaude = trace?.program === 'Claude Code'
   const seen = trace?.connectors ?? [], connectors = [...seen, ...claude.allowed.filter(a => !seen.some(c => c.name === a)).map(name => ({ name, state: '', used: false }))]
@@ -36,8 +36,8 @@ export function Panel({ onClose }: { onClose: () => void }) {
     }
     return all.reverse()
   }, [written, answers.map(m => m.trace?.files.length).join()])
-  return <aside aria-label={t('panel')} className="glass flex w-78 shrink-0 flex-col border-l border-line text-[0.93rem] max-[1180px]:absolute max-[1180px]:inset-y-0 max-[1180px]:right-0 max-[1180px]:z-10 max-[1180px]:bg-panel!">
-    <header className="drag chrome flex h-13 shrink-0 items-center gap-2 pl-4"><h2 className="flex-1 truncate font-medium">{t('panel')}</h2><Icon label={t('hidePanel')} onClick={onClose}><X size={16} /></Icon></header>
+  return <aside data-wall inert={!open} aria-label={t('panel')} className={`drawer broad ${flipped ? 'at-left border-r' : 'at-right border-l'} ${open ? '' : 'shut'} glass flex w-78 shrink-0 flex-col border-line text-[0.93rem] max-[1180px]:absolute max-[1180px]:inset-y-0 max-[1180px]:z-10 max-[1180px]:bg-panel!`}>
+    <header className={`drag ${flipped ? '' : 'chrome'} flex h-13 shrink-0 items-center gap-2 pr-3 pl-4`}><h2 className="flex-1 truncate font-medium">{t('panel')}</h2><Icon label={t('hidePanel')} onClick={onClose}><X size={16} /></Icon></header>
     <div className="min-h-0 flex-1 overflow-y-auto pb-6">
       <Block title={t('environment')}>{trace ? <dl><Line name={t('software')}>{trace.program} {trace.version}</Line><Line name={t('model')}>{models.find(m => m.id === last?.model)?.name ?? last?.model?.split('/').slice(1).join('/')}</Line><Line name={t('folder')}>{trace.folder ?? t('noFolder')}</Line><Line name={t('tools')}>{trace.tools.join(', ') || t('none')}</Line></dl> : <p className="text-muted">{t('envEmpty')}</p>}</Block>
       <Block title={t('skills')}>{skills.length ? <><p className="mb-1.5 text-muted">{t('usedHere')}</p><Tags names={skills} /></> : <p className="text-muted">{t(claude.skills ? 'noSkillUsed' : 'skillsOff')}</p>}

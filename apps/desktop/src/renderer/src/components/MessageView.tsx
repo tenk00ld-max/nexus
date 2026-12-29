@@ -25,10 +25,10 @@ export function MessageView({ m, last }: { m: Message; last: boolean }) {
   const t = useT(), lang = useNexus(s => s.settings.language), picked = useNexus(s => s.pickedModel), model = useNexus(s => s.models.find(x => x.id === m.model)?.name ?? m.model?.split('/').slice(1).join('/'))
   if (m.role === 'user') return <div className="rise flex flex-col items-end gap-2">
     {m.attachments.length > 0 && <div className="flex flex-wrap justify-end gap-2">{m.attachments.map((a, i) => a.kind === 'image' ? <img key={i} alt={a.name} src={`data:${a.mime};base64,${a.data}`} className="max-h-52 rounded-card border border-line" /> : <span key={i} className="flex items-center gap-2 rounded-ctl border border-line px-3 py-1.5 text-[0.9rem]"><FileText size={15} className="text-muted" />{a.name}</span>)}</div>}
-    {m.text && <div className="said max-w-[85%] rounded-card px-4 py-2.5 wrap-anywhere whitespace-pre-wrap select-text">{m.text}</div>}
+    {m.text && <div data-perch="6" className="said sent max-w-[85%] rounded-card px-4 py-2.5 wrap-anywhere whitespace-pre-wrap select-text">{m.text}</div>}
   </div>
   const e = m.error ? explain(lang, m.error) : null
-  return <article className="group rise frame px-5 py-4">
+  return <article data-perch="7" className={`group rise frame px-5 py-4 ${m.status === 'streaming' ? 'orbiting' : ''}`}>
     <div className="mb-2 flex items-center gap-2.5 text-[0.9rem] text-muted"><Mark size={22} thinking={m.status === 'streaming'} />{model}{m.status === 'stopped' && <span>{t('stopped')}</span>}</div>
     <Text text={m.text} />
     {e && <div role="alert" className="mt-2 rounded-card border border-accent/40 bg-accent/8 px-4 py-3">{e.text}{e.detail && <pre className="mt-1.5 text-[0.86rem] whitespace-pre-wrap text-muted select-text">{e.detail}</pre>}</div>}

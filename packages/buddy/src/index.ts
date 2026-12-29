@@ -5,14 +5,22 @@ import { faces, nexusSkin, PARTS, type Skin } from './skin.ts'
 export { loadSkin, nexusSkin, type Skin } from './skin.ts'
 /** What the AI is doing. `free` lets the buddy live its own life. */
 export type Mood = 'free' | 'think' | 'write' | 'sleep' | 'happy' | 'sad'
-/** A top edge to stand on, in window pixels. */
-export interface Perch { left: number; right: number; y: number }
+/** What it is living through, for `talk`. */
+export type Moment = 'hello' | 'idle' | 'poked' | 'tired-of-pokes' | 'held' | 'thrown' | 'hang' | 'top' | 'wall' | 'slide' | 'knock' | 'pushup' | 'yawn' | 'wake' | 'think' | 'write' | 'happy' | 'sad'
+/** A top edge to stand on, in window pixels. With `bottom` its sides can be climbed. `key` is the thing itself: the buddy rides it when it moves. */
+export interface Perch { left: number; right: number; y: number; bottom?: number; key?: unknown }
+/** An upright edge to climb. `side` is 1 when the wall is on the buddy's right, -1 on its left. */
+export interface Wall { x: number; side: 1 | -1; top: number; bottom: number; key?: unknown }
 export interface BuddyOptions {
   parent?: HTMLElement; skin?: Skin | null
   /** On screen, in pixels. */
   height?: number
   /** Best place first. Read often, so the buddy follows when the page moves. */
   perches?: () => Perch[]
+  /** Without it, the sides of the window. */
+  walls?: () => Wall[]
+  /** Gives a line for a moment, or null to stay quiet. */
+  talk?: (m: Moment) => string | null
   /** False: the bottom of the window is only for landing, not for strolling. */
   floor?: boolean
   accent?: string; label?: string; calm?: boolean
@@ -21,6 +29,7 @@ export interface BuddyOptions {
 }
 export interface Buddy { mood(m: Mood): void; set(o: BuddyOptions): void; say(text: string, seconds?: number): void; launch(x: number, y: number, vx: number, vy: number): void; destroy(): void; readonly act: Act }
 
+interface Grip { perch: Perch | null; wall: Wall | null; /** Direction of the wall; 0 hangs from an edge, back to us. */ side: -1 | 0 | 1; phase: 'climb' | 'hold' | 'slide' | 'pull'; time: number; goal: number; hold: number; x: number }
 const GRAVITY = 2300, W = 2.7, H = 2.15 // canvas size, in buddy heights
 const rand = (a: number, b: number) => a + Math.random() * (b - a)
 
@@ -55,10 +64,11 @@ const free = (o: Object3D) => o.traverse(m => { if (m instanceof Mesh) { m.geome
 
 export function mountBuddy(options: BuddyOptions = {}): Buddy | null {
   let o = options, size = o.height ?? 104
-  const wrap = document.createElement('div'), canvas = document.createElement('canvas'), hand = document.createElement('button'), bubble = document.createElement('div')
+  const wrap = document.createElement('div'), canvas = document.createElement('canvas'), hand = document.createElement('button'), bubble = document.createElement('div'), words = document.createElement('span'), tail = document.createElement('i')
   wrap.style.cssText = 'position:fixed;left:0;top:0;z-index:40;pointer-events:none;will-change:transform'; canvas.style.cssText = 'display:block;width:100%;height:100%'
   hand.type = 'button'; hand.style.cssText = 'position:absolute;border:0;background:none;padding:0;pointer-events:auto;cursor:grab;touch-action:none;left:34%;width:32%;top:30%;height:48%'
-  bubble.setAttribute('role', 'status'); bubble.style.cssText = 'position:absolute;left:50%;bottom:78%;transform:translate(-50%,6px) scale(.9);transform-origin:50% 100%;opacity:0;transition:opacity .25s,transform .35s cubic-bezier(.2,1.4,.4,1);width:max-content;max-width:210px;padding:.45em .8em;border-radius:12px;background:#F5F5F5;color:#101010;font-size:13px;line-height:1.35;text-align:center'
+  bubble.setAttribute('aria-hidden', 'true'); bubble.style.cssText = 'position:absolute;left:50%;bottom:73%;transform:translate(-50%,6px) scale(.7);transform-origin:50% 100%;opacity:0;transition:opacity .25s,transform .35s cubic-bezier(.2,1.4,.4,1);width:max-content;max-width:210px;padding:.45em .8em;border-radius:12px;background:#F5F5F5;color:#101010;font-size:13px;line-height:1.35;text-align:center;box-shadow:0 8px 24px -8px rgb(0 0 0/.5)'
+  tail.style.cssText = 'position:absolute;left:50%;bottom:-4px;width:10px;height:10px;margin-left:-5px;background:inherit;border-radius:0 0 3px 0;transform:rotate(45deg)'; words.style.cssText = 'position:relative;z-index:1'; bubble.append(tail, words)
   wrap.append(canvas, hand, bubble)
   let renderer: WebGLRenderer; try { renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'low-power' }) } catch { return null }
   const scene = new Scene(), camera = new PerspectiveCamera(20, W / H, 10, 600), sun = new DirectionalLight('#FFF4E8', 2.5), rim = new DirectionalLight(o.accent ?? '#FF7628', 2.2)
@@ -78,29 +88,72 @@ export function mountBuddy(options: BuddyOptions = {}): Buddy | null {
 
   const now = Object.fromEntries(JOINTS.map(j => [j, 0])) as Record<Joint, number>
   let act: Act = 'idle', since = 0, mood: Mood = 'free', moodAt = 0, x = innerWidth * 0.8, y = -60, vx = 0, vy = 0, grounded = false, tumble = 0
-  let home: Perch | null = null, goal: number | null = null, hop: { perch: Perch; x: number; wait: number } | null = null, plan = 1.5, facing = 0, frame = 0, last = 0, awake = 0, laps = 0, dream = 0, think = 0
-  let pointer: [number, number] | null = null, drag: { dx: number; dy: number; px: number; py: number; moved: boolean; at: number } | null = null, hush = 0
+  let home: Perch | null = null, goal: number | null = null, hop: { perch: Perch | null; x: number; wait: number; grab: Grip | null; eta: number } | null = null, grip: Grip | null = null, plan = 1.5, facing = 0, frame = 0, last = 0, awake = 0, laps = 0, dream = 0, think = 0
+  let pointer: [number, number] | null = null, drag: { dx: number; dy: number; px: number; py: number; moved: boolean; at: number } | null = null, hush = 0, line = '', spoken = 0, quiet = 6, chatter = rand(14, 30), pokes = 0, pokedAt = 0, shift = 0, turn = 0
   const calm = () => o.calm || matchMedia('(prefers-reduced-motion: reduce)').matches
   const start = (a: Act) => { if (act !== a) { act = a; since = 0 } }
-  const ground = (): Perch => ({ left: 0, right: innerWidth, y: innerHeight - 6 })
-  const perches = () => { const m = size * 0.28; return [...(o.perches?.() ?? []), ground()].filter(p => p.y > size * 1.05 && p.y <= innerHeight - 4 && p.right - p.left > m * 3).map(p => ({ ...p, left: p.left + m, right: p.right - m })) }
+  const ground = (): Perch => ({ left: 0, right: innerWidth, y: innerHeight - 1 })
+  const inset = () => size * 0.24, soft = (k: number) => { const e = Math.max(0, Math.min(1, k)); return e * e * (3 - 2 * e) }
+  let known: Perch[] = [], turnOf = -1
+  // Read once per picture. The feet stay inside the edges, so it never stands on air.
+  const perches = () => { if (turnOf !== turn) { turnOf = turn; const m = inset(); known = [...(o.perches?.() ?? []).filter(p => p.y > size * 1.05 && p.y <= innerHeight - 4 && p.right - p.left > m * 2.6), ground()].map(p => ({ ...p, left: p.left + m, right: p.right - m })) } return known }
+  const walls = (): Wall[] => (o.walls?.() ?? [{ x: 0, side: -1 as const, top: 0, bottom: innerHeight, key: 'left' }, { x: innerWidth, side: 1 as const, top: 0, bottom: innerHeight, key: 'right' }]).filter(w => w.bottom - w.top > size * 2.5)
   const under = (px: number, py: number) => perches().filter(p => px >= p.left - 12 && px <= p.right + 12 && p.y >= py - 4).sort((a, b) => a.y - b.y)[0] ?? perches().at(-1)!
-  const same = (p: Perch) => perches().filter(q => Math.abs(q.left - p.left) < 90 && Math.abs(q.right - p.right) < 90).sort((a, b) => Math.abs(a.y - p.y) - Math.abs(b.y - p.y))[0]
-  const jumpTo = (p: Perch, tx = rand(p.left, p.right)) => { hop = { perch: p, x: Math.max(p.left, Math.min(p.right, tx)), wait: 0.2 }; goal = null; start('crouch') }
+  const same = (p: Perch) => p.key ? perches().filter(q => q.key === p.key).sort((a, b) => Math.abs(a.left - p.left) + Math.abs(a.right - p.right) - Math.abs(b.left - p.left) - Math.abs(b.right - p.right))[0] : perches().filter(q => Math.abs(q.left - p.left) < 90 && Math.abs(q.right - p.right) < 90).sort((a, b) => Math.abs(a.y - p.y) - Math.abs(b.y - p.y))[0]
+  /** Says what fits the moment. Unasked lines keep their distance from one another. */
+  const talk = (m: Moment, always = false) => { if (!always && quiet > 0) return; const s = o.talk?.(m); if (s) { speak(s, 1.8 + s.length * 0.06); quiet = 16 } }
+  const speak = (s: string, seconds: number) => { line = s; spoken = 0; words.textContent = s; const w = bubble.offsetWidth; shift = w / 2; words.textContent = ''; bubble.style.minWidth = `${w}px`; bubble.style.opacity = '1'; hush = seconds + s.length * 0.028 }
+  const GRIP = 0.2, REACH = 0.93 // how far it keeps from a wall, and how far below an edge its feet hang
+  const jumpTo = (p: Perch, tx = rand(p.left, p.right), hurry = mood !== 'free') => {
+    const at = Math.max(p.left, Math.min(p.right, tx)), higher = y - p.y > size * 0.45, room = p.y + size * 1.02 < innerHeight; let grab: Grip | null = null
+    if (higher && !hurry && Math.random() < 0.7) {
+      const side = x < p.left ? 1 : x > p.right ? -1 : Math.random() < 0.5 ? 1 : -1, edge = side === 1 ? p.left - inset() - size * GRIP : p.right + inset() + size * GRIP, tall = (p.bottom ?? p.y) - p.y
+      if (tall > size * 1.15 && edge > size * 0.3 && edge < innerWidth - size * 0.3 && Math.abs(edge - x) < 700 && Math.random() < 0.75) grab = { perch: p, wall: null, side, phase: 'climb', time: 0, goal: 0, hold: 0, x: edge }
+      else if (room) grab = { perch: p, wall: null, side: 0, phase: 'hold', time: 0, goal: 0, hold: rand(0.7, 2), x: at }
+    }
+    hop = { perch: p, x: grab?.x ?? at, wait: 0.2, grab, eta: 0 }; goal = null; if (grounded) start('crouch')
+  }
+  const toWall = (w: Wall) => { const bx = w.x - w.side * size * GRIP; hop = { perch: null, x: bx, wait: 0.22, eta: 0, grab: { perch: null, wall: w, side: w.side, phase: 'climb', time: 0, goal: rand(Math.max(w.top, 60) + size * 1.15, Math.max(w.top + size * 1.3, y - size * 1.6)), hold: rand(2, 4.5), x: bx } }; goal = null; start('crouch') }
+  /** Off the ground, on a curve that ends exactly where it wants to go. */
+  const leap = () => {
+    const h = hop!, g = h.grab, to = h.perch && (same(h.perch) ?? h.perch), ty = !g ? to!.y : g.side === 0 ? to!.y + size * REACH : g.wall ? y - size * rand(0.7, 1.1) : Math.min(y - size * 0.2, Math.min(to!.bottom ?? 1e9, to!.y + size * 2.6))
+    const rise = Math.max(g ? 24 : 50, y - ty + (g ? 14 : 46)); vy = -Math.sqrt(2 * GRAVITY * rise); h.eta = -vy / GRAVITY + Math.sqrt(2 * Math.max(1, ty - (y - rise)) / GRAVITY)
+    vx = (h.x - x) / h.eta; facing = Math.abs(vx) > 60 ? Math.sign(vx) : 0; grounded = false; grip = null; start('air'); if (!g && Math.abs(vx) > 260 && Math.random() < 0.4) tumble = -Math.sign(vx) * Math.PI * 2
+  }
+  const drop = () => { grip = null; hop = null; home = null; grounded = false; vx = vy = 0; start('fall') }
+  /** Holding on: hanging from an edge, going up a wall, resting there, sliding, pulling itself up. */
+  const hold = (dt: number) => {
+    const g = grip!; g.time += dt; vx = vy = 0
+    if (g.perch) {
+      const p = same(g.perch); if (!p) return drop(); g.perch = p
+      const foot = p.y + size * REACH, bx = g.side === 0 ? Math.max(p.left, Math.min(p.right, g.x)) : g.side === 1 ? p.left - inset() - size * GRIP : p.right + inset() + size * GRIP
+      if (g.phase === 'pull') { const k = soft(g.time / 0.62), over = g.side ? soft((g.time - 0.26) / 0.36) : 0, inX = g.side === 1 ? p.left + 4 : p.right - 4; y = p.y + (g.goal - p.y) * (1 - k); x = bx + (inX - bx) * over; start('pull'); if (g.time >= 0.66) { x = g.side ? inX : bx; y = p.y; home = p; grip = null; grounded = true; facing = 0; start('land'); plan = 0.4; if (Math.random() < 0.5) talk('top') } return }
+      x = bx
+      if (g.side === 0) { y = foot; start('hang'); if (g.time > 0.35 && g.time - dt <= 0.35 && Math.random() < 0.6) talk('hang'); if (g.time > g.hold || mood !== 'free') { g.phase = 'pull'; g.time = 0; g.goal = p.y + size * REACH } return }
+      start('climb'); y -= size * 0.95 * dt * (0.55 + 0.9 * Math.abs(Math.cos(since * 9.5))); y = Math.min(y, p.y + size * 3.2); if (y <= p.y + size * 0.72) { g.phase = 'pull'; g.time = 0; g.goal = y } return
+    }
+    const w = walls().find(q => q.key === g.wall!.key && q.side === g.side); if (!w) return drop(); g.wall = w; x = w.x - w.side * size * GRIP
+    const off = () => { const all = perches(), far = all.filter(p => p.y > y + size * 0.4 || all.length === 1); grip = null; jumpTo(mood !== 'free' ? all[0]! : far[Math.floor(Math.random() * far.length)] ?? all[0]!, undefined, true); leap() }
+    if (mood !== 'free') return off()
+    if (g.phase === 'climb') { start('climb'); y -= size * 1.05 * dt * (0.55 + 0.9 * Math.abs(Math.cos(since * 9.5))); if (y <= g.goal) { g.phase = 'hold'; g.time = 0 } }
+    else if (g.phase === 'hold') { start('cling'); if (g.time > 0.6 && g.time - dt <= 0.6) talk('wall'); if (g.time > g.hold) { if (Math.random() < 0.45 && w.bottom - y > size) { g.phase = 'slide'; g.time = 0; g.goal = Math.min(w.bottom - size * 0.3, y + size * rand(1, 3)); talk('slide') } else off() } }
+    else { start('slide'); y += size * Math.min(3.4, 0.5 + g.time * 3) * dt; if (Math.random() < dt * 9) burst(1, 26, 12); if (y >= g.goal) off() }
+  }
 
   /** Its own ideas, when the AI has nothing to do. */
   const decide = () => {
     if (awake > (o.sleepAfter ?? 75)) { start('sleep'); plan = 1e9; return }
     const all = perches(), best = all[0]!, r = Math.random()
     if (o.floor === false && all.length > 1) all.pop()
-    if (home && best.y !== home.y && !all.some(p => p.y === home!.y)) return jumpTo(best)
-    if (all.length > 1 && r < 0.45) return jumpTo(all[Math.floor(Math.random() * all.length)]!)
-    if (r < 0.62) { goal = home ? rand(home.left, home.right) : x; plan = 12; laps = Math.random() < 0.25 ? 1 : 0; return }
-    const next: [Act, number][] = [['idle', rand(2, 4)], ['sit', rand(5, 9)], ['wave', 2.2], ['stretch', 2.4], ['dance', 4], ['idle', 2]]
-    const [a, d] = next[Math.floor(Math.random() * next.length)]!; start(a); plan = d
+    if (home && !all.some(p => p.key ? p.key === home!.key : p.y === home!.y)) return jumpTo(best)
+    if (all.length > 1 && r < 0.24) return jumpTo(all[Math.floor(Math.random() * all.length)]!)
+    if (r < 0.36) { const w = walls().filter(w => Math.abs(w.x - x) < 640 && y - w.top > size * 3 && w.bottom >= y - size); if (w.length) return toWall(w[Math.floor(Math.random() * w.length)]!) }
+    if (r < 0.54) { goal = home ? rand(home.left, home.right) : x; plan = 12; laps = Math.random() < 0.25 ? 1 : 0; return }
+    const next: [Act, number][] = [['idle', rand(2, 4)], ['sit', rand(5, 9)], ['wave', 2.2], ['stretch', 2.4], ['dance', 4], ['look', 4.2], ['yawn', 2.6], ['pushup', 5], ['spin', 1.1], ['knock', 3], ['clap', 2.4]]
+    const [a, d] = next[Math.floor(Math.random() * next.length)]!; start(a); plan = d; if (a === 'knock' || a === 'pushup' || a === 'yawn') talk(a)
   }
   const obey = () => {
-    if (!grounded || drag || hop || calm()) return
+    if (!grounded || drag || hop || grip || calm()) return
     const best = perches()[0]!
     if (mood !== 'free' && mood !== 'sad' && home && Math.abs(best.y - home.y) > 6 && act !== 'sleep') return jumpTo(best, Math.max(best.left, Math.min(best.right, x)))
     goal = null
@@ -111,22 +164,26 @@ export function mountBuddy(options: BuddyOptions = {}): Buddy | null {
   const step = (dt: number) => {
     since += dt; awake += mood === 'free' && !drag ? dt : 0; if (mood !== 'free') awake = 0
     if ((mood === 'happy' || mood === 'sad') && (moodAt -= dt) <= 0) { mood = 'free'; obey() }
-    if (hush > 0 && (hush -= dt) <= 0) { bubble.style.opacity = '0'; bubble.style.transform = 'translate(-50%,6px) scale(.9)' }
-    if (drag) { start('held') } else if (!grounded) {
+    quiet -= dt; if (hush > 0) { spoken = Math.min(line.length, spoken + dt * 36); words.textContent = line.slice(0, Math.ceil(spoken)); if ((hush -= dt) <= 0) bubble.style.opacity = '0' }
+    if (mood === 'free' && act !== 'sleep' && !drag && (chatter -= dt) <= 0) { chatter = rand(45, 110); talk('idle') }
+    if (drag?.moved) { start('held') } else if (grip) hold(dt)
+    else if (!grounded && hop?.grab) { vy += GRAVITY * dt; x += vx * dt; y += vy * dt; tumble *= 0.9; if ((hop.eta -= dt) <= 0) { grip = hop.grab; hop = null; grip.time = 0; burst(2, 28, 12) } }
+    else if (!grounded) {
       vy += GRAVITY * dt; x += vx * dt; y += vy * dt; tumble += (0 - tumble) * Math.min(1, dt * 2.2); if (x < size * 0.3 || x > innerWidth - size * 0.3) { vx *= -0.45; x = Math.max(size * 0.3, Math.min(innerWidth - size * 0.3, x)) }
-      if (vy > 0) { const p = hop?.perch && same(hop.perch) || under(x, y - vy * dt); if (y >= p.y) { y = p.y; home = p; grounded = true; tumble = 0; hop = null; if (vy > 500) burst(Math.min(9, vy / 130), 0.6, 26); vx = vy = 0; start('land'); plan = 0.45 } else if (act === 'air' && !hop) start('fall') }
+      if (vy > 0) { const p = hop?.perch && same(hop.perch) || under(x, y - vy * dt); if (y >= p.y) { y = p.y; home = p; grounded = true; tumble = 0; hop = null; if (vy > 500) burst(Math.min(9, vy / 130), 0.6, 26); const hard = vy > 1300; vx = vy = 0; start('land'); plan = 0.45; if (hard) talk('thrown') } else if (act === 'air' && !hop) start('fall') }
     } else {
       const p = home && same(home); if (p) { home = p; y = p.y; x = Math.max(p.left, Math.min(p.right, x)) } else { grounded = false; home = null; hop = null; vy = 0; start('fall'); return }
-      if (hop) { if ((hop.wait -= dt) <= 0) { const to = same(hop.perch) ?? hop.perch, rise = Math.max(50, y - to.y + 46); vy = -Math.sqrt(2 * GRAVITY * rise); const fly = -vy / GRAVITY + Math.sqrt(2 * Math.max(1, to.y - (y - rise)) / GRAVITY); vx = (hop.x - x) / fly; facing = Math.abs(vx) > 60 ? Math.sign(vx) : 0; grounded = false; start('air') } }
+      if (hop) { if ((hop.wait -= dt) <= 0) leap() }
       else if (goal !== null) { const d = goal - x, fast = laps > 0 || Math.abs(d) > 420, v = size * (fast ? 2.6 : 1.05); start(fast ? 'run' : 'walk'); facing = Math.sign(d); if (Math.abs(d) < v * dt + 1) { goal = null; facing = 0; start('idle'); plan = rand(1.2, 3.5); if (laps-- > 0) { goal = rand(home!.left, home!.right); plan = 9 } } else x += Math.sign(d) * v * dt }
-      else if ((plan -= dt) <= 0 && !calm()) { if (act === 'land' && mood !== 'free') obey(); else if (mood === 'free') { facing = 0; decide() } }
+      else if ((plan -= dt) <= 0 && !calm()) { if (act === 'land') { if (mood !== 'free') obey(); else { start('idle'); plan = rand(1.5, 4) } } else if (mood === 'free') { facing = 0; decide() } }
     }
   }
   const draw = (dt: number) => {
     const want = pose(act, since), k = 1 - Math.exp(-dt * pace(act))
-    if (pointer && ['idle', 'wave', 'sit', 'stretch'].includes(act)) { const dx = pointer[0] - x, dy = pointer[1] - (y - size * 0.85); if (Math.hypot(dx, dy) < 700) { want.headY = (want.headY ?? 0) + Math.max(-0.95, Math.min(0.95, dx / 330)); want.headX = (want.headX ?? 0) + Math.max(-0.45, Math.min(0.5, dy / 420)) } }
-    want.yaw = act === 'sleep' ? Math.PI / 2 : ['walk', 'run', 'air'].includes(act) ? facing * 1.15 : act === 'write' ? 0.42 : act === 'think' ? -0.22 : 0; if (drag || !grounded) want.roll = (want.roll ?? 0) + Math.max(-0.7, Math.min(0.7, -vx / 1500)) + tumble
-    for (const j of JOINTS) now[j] += ((want[j] ?? 0) - now[j]) * (j === 'yaw' ? 1 - Math.exp(-dt * 8) : k)
+    if (pointer && ['idle', 'wave', 'sit', 'stretch', 'clap'].includes(act)) { const dx = pointer[0] - x, dy = pointer[1] - (y - size * 0.85); if (Math.hypot(dx, dy) < 700) { want.headY = (want.headY ?? 0) + Math.max(-0.95, Math.min(0.95, dx / 330)); want.headX = (want.headX ?? 0) + Math.max(-0.45, Math.min(0.5, dy / 420)) } }
+    want.yaw = act === 'climb' || act === 'slide' ? (grip?.side || 1) * Math.PI / 2 : act === 'cling' ? (grip?.side || 1) * 1.15 : act === 'hang' ? Math.PI : act === 'pull' ? (grip?.side ? grip.side * Math.PI / 2 : Math.PI) : act === 'spin' ? soft((since - 0.15) / 0.7) * Math.PI * 2 : act === 'pushup' ? Math.PI / 2 - 0.25 : act === 'sleep' ? Math.PI / 2 : ['walk', 'run', 'air'].includes(act) ? facing * 1.15 : act === 'write' ? 0.42 : act === 'think' ? -0.22 : 0; if (act === 'cling' && grip?.side === 1) want.headY = -(want.headY ?? 0); if (act !== 'spin' && now.yaw > 4) now.yaw -= Math.PI * 2
+    if (!grip && (drag || !grounded)) want.roll = (want.roll ?? 0) + Math.max(-0.7, Math.min(0.7, -vx / 1500)) + tumble
+    for (const j of JOINTS) now[j] += ((want[j] ?? 0) - now[j]) * (j === 'yaw' ? 1 - Math.exp(-dt * (act === 'spin' ? 26 : grip ? 13 : 8)) : k)
     const n = now, r = rig; r.root.rotation.y = n.yaw; const s = n.squash; r.root.scale.set(1 - s * 0.6, 1 + s, 1 - s * 0.6)
     r.hips.position.y = 12 + n.up; r.hips.rotation.set(n.pitch, 0, n.roll); r.chest.rotation.set(n.lean, n.twist, 0); r.neck.rotation.set(n.headX, n.headY, n.headZ, 'YXZ')
     r.ra.rotation.set(n.raX, n.raY, n.raZ, 'ZXY'); r.la.rotation.set(n.laX, n.laY, n.laZ, 'ZXY'); r.re.rotation.x = n.reX; r.le.rotation.x = n.leX; r.rl.rotation.set(n.rlX, 0, n.rlZ); r.ll.rotation.set(n.llX, 0, n.llZ); r.rk.rotation.x = n.rkX; r.lk.rotation.x = n.lkX
@@ -135,26 +192,29 @@ export function mountBuddy(options: BuddyOptions = {}): Buddy | null {
     dream += ((act === 'sleep' && since > 1 ? 1 : 0) - dream) * Math.min(1, dt * 3); dreams.visible = dream > 0.02; dreams.children.forEach((c, i) => { const q = (since * 0.3 + i / 3) % 1; c.position.set(-13 - Math.sin(q * 5 + i) * 1.6 - q * 3, 9 + q * 17, 3); c.scale.setScalar(Math.max(0.01, dream * Math.sin(q * Math.PI) * (0.45 + q * 0.7))); c.rotation.z = Math.sin(q * 6) * 0.25 })
     for (const sp of sparks) { if (sp.life > 0) { sp.life -= dt; sp.v[1]! -= 70 * dt; sp.m.position.x += sp.v[0]! * dt; sp.m.position.y = Math.max(0.5, sp.m.position.y + sp.v[1]! * dt); sp.m.rotation.z += dt * 6; sp.m.scale.setScalar(Math.max(0.01, sp.life * 1.6)) } sp.m.visible = sp.life > 0 }
     shadow.visible = grounded; const lying = Math.min(1, Math.abs(n.pitch)); shadow.scale.x = (1 + lying * 1.2) * (1 - Math.min(0.5, Math.max(0, n.up) / 16)); shadow.position.set(0, 0.2, -6)
+    if (hush > 0) { const left = x - shift, d = Math.max(8 - left, 0) + Math.min(innerWidth - 8 - x - shift, 0), up = Math.min(0, y - size * H * 0.78 + size * H * 0.27 - bubble.offsetHeight - 8); bubble.style.transform = `translate(calc(-50% + ${d}px),${-up}px) scale(1)`; tail.style.left = `calc(50% - ${Math.max(-shift + 16, Math.min(shift - 16, d))}px)` } else bubble.style.transform = 'translate(-50%,6px) scale(.7)'
     wrap.style.transform = `translate3d(${x - size * W / 2}px,${y - size * H * 0.78}px,0)`; wrap.dataset.act = act; renderer.render(scene, camera)
   }
-  const tick = (t: number) => { frame = requestAnimationFrame(tick); const dt = Math.min(0.04, (t - last) / 1000 || 0.016); if (act === 'sleep' && since > 3 && t - last < 30) return; last = t; step(dt); draw(dt) }
+  const tick = (t: number) => { frame = requestAnimationFrame(tick); turn++; const dt = Math.min(0.04, (t - last) / 1000 || 0.016); if (act === 'sleep' && since > 3 && t - last < 30) return; last = t; step(dt); draw(dt) }
   const fit = () => { size = o.height ?? 104; wrap.style.width = `${size * W}px`; wrap.style.height = `${size * H}px`; renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1)); renderer.setSize(size * W, size * H, false); hand.setAttribute('aria-label', o.label ?? 'Buddy'); lit.color.set(o.accent ?? '#FF7628'); rim.color.set(o.accent ?? '#FF7628') }
   const pause = () => { cancelAnimationFrame(frame); if (!document.hidden) { last = performance.now(); frame = requestAnimationFrame(tick) } }
 
-  const greet = () => { awake = 0; if (!grounded || hop || goal !== null && mood !== 'free') return; if (act === 'sleep') { mood = 'free'; start('stretch'); plan = 2.4 } else if (mood === 'free') { goal = null; facing = 0; const a = (['wave', 'happy', 'dance', 'wave'] as const)[Math.floor(Math.random() * 4)]!; start(a); plan = 2.4; if (a === 'happy') burst(8, 20, 30) } }
+  const greet = () => {
+    awake = 0; const t = performance.now(); pokes = t - pokedAt < 1800 ? pokes + 1 : 1; pokedAt = t; talk(act === 'sleep' ? 'wake' : pokes > 4 ? 'tired-of-pokes' : 'poked', true); if (pokes > 4 && grounded && !hop) { start('knock'); plan = 1.6; return }
+    if (!grounded || hop || goal !== null && mood !== 'free') return; if (act === 'sleep') { mood = 'free'; start('stretch'); plan = 2.4 } else if (mood === 'free') { goal = null; facing = 0; const a = (['wave', 'happy', 'dance', 'spin', 'clap'] as const)[Math.floor(Math.random() * 5)]!; start(a); plan = a === 'spin' ? 1.1 : 2.4; if (a === 'happy') burst(8, 20, 30) } }
   hand.onpointerdown = e => { hand.setPointerCapture(e.pointerId); drag = { dx: x - e.clientX, dy: y - e.clientY, px: e.clientX, py: e.clientY, moved: false, at: performance.now() } }
-  hand.onpointermove = e => { if (!drag) return; const t = performance.now(), dt = Math.max(8, t - drag.at) / 1000; vx += ((e.clientX - drag.px) / dt - vx) * 0.35; vy += ((e.clientY - drag.py) / dt - vy) * 0.35; if (!drag.moved && Math.hypot(e.clientX - x + drag.dx, e.clientY - y + drag.dy) > 5) { drag.moved = true; grounded = false; hop = null; goal = null; hand.style.cursor = 'grabbing' } if (drag.moved) { x = e.clientX + drag.dx; y = e.clientY + drag.dy } drag = { ...drag, px: e.clientX, py: e.clientY, at: t } }
-  hand.onpointerup = hand.onpointercancel = () => { if (!drag) return; const { moved, at } = drag; drag = null; hand.style.cursor = 'grab'; if (!moved) { vx = vy = 0; start('idle'); greet(); return } if (performance.now() - at > 90) vx = vy = 0; vx = Math.max(-1500, Math.min(1500, vx)); vy = Math.max(-1500, Math.min(900, vy)); awake = 0; start('fall') }
+  hand.onpointermove = e => { if (!drag) return; const t = performance.now(), dt = Math.max(8, t - drag.at) / 1000; vx += ((e.clientX - drag.px) / dt - vx) * 0.35; vy += ((e.clientY - drag.py) / dt - vy) * 0.35; if (!drag.moved && Math.hypot(e.clientX - x + drag.dx, e.clientY - y + drag.dy) > 5) { drag.moved = true; grounded = false; hop = null; grip = null; talk('held'); goal = null; hand.style.cursor = 'grabbing' } if (drag.moved) { x = e.clientX + drag.dx; y = e.clientY + drag.dy } drag = { ...drag, px: e.clientX, py: e.clientY, at: t } }
+  hand.onpointerup = hand.onpointercancel = () => { if (!drag) return; const { moved, at } = drag; drag = null; hand.style.cursor = 'grab'; if (!moved) { vx = vy = 0; if (!grip) start(act === 'held' ? 'idle' : act); greet(); return } if (performance.now() - at > 90) vx = vy = 0; vx = Math.max(-1500, Math.min(1500, vx)); vy = Math.max(-1500, Math.min(900, vy)); awake = 0; start('fall') }
   hand.onclick = e => { if (e.detail === 0) greet() } // the keyboard
   const look = (e: PointerEvent) => { pointer = [e.clientX, e.clientY] }
   addEventListener('pointermove', look, { passive: true }); document.addEventListener('visibilitychange', pause)
-  ;(o.parent ?? document.body).append(wrap); fit(); pause()
+  ;(o.parent ?? document.body).append(wrap); fit(); pause(); const first = setTimeout(() => talk('hello', true), 2200)
   return {
     get act() { return act },
-    mood(m) { if (m === mood && m !== 'happy') return; mood = m; awake = 0; if (m === 'happy') { moodAt = 2; burst(8, 22, 32) } if (m === 'sad') moodAt = 4; obey() },
+    mood(m) { if (m === mood && m !== 'happy') return; mood = m; awake = 0; if (m === 'happy') { moodAt = 2; burst(8, 22, 32) } if (m === 'sad') moodAt = 4; obey(); if (m === 'think' || m === 'write' || m === 'happy' || m === 'sad') talk(m, m === 'sad') },
     set(n) { const skin = n.skin !== undefined && n.skin !== o.skin; o = { ...o, ...n }; fit(); if (skin) { rig.hips.remove(laptop); scene.remove(rig.root); free(rig.root); rig = build(o.skin ?? nexusSkin()); scene.add(rig.root); burst(14, 16, 34) } },
-    say(text, seconds = 4) { bubble.textContent = text; bubble.style.opacity = '1'; bubble.style.transform = 'translate(-50%,0) scale(1)'; hush = seconds },
-    launch(px, py, dx, dy) { x = px; y = py; vx = dx; vy = dy; grounded = false; hop = null; goal = null; home = null; tumble = Math.sign(dx || 1) * 6; start('fall') },
-    destroy() { cancelAnimationFrame(frame); removeEventListener('pointermove', look); document.removeEventListener('visibilitychange', pause); free(scene); renderer.dispose(); renderer.forceContextLoss(); wrap.remove() }
+    say(text, seconds = 4) { speak(text, seconds) },
+    launch(px, py, dx, dy) { x = px; y = py; vx = dx; vy = dy; grounded = false; hop = null; grip = null; goal = null; home = null; tumble = Math.sign(dx || 1) * 6; start('fall') },
+    destroy() { clearTimeout(first); cancelAnimationFrame(frame); removeEventListener('pointermove', look); document.removeEventListener('visibilitychange', pause); free(scene); renderer.dispose(); renderer.forceContextLoss(); wrap.remove() }
   }
 }

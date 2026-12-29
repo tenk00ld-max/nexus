@@ -14,10 +14,13 @@ interface State {
   conversations: Conversation[]; projects: Project[]; active: string | null; projectId: string | null; messages: Message[]
   /** One unsent message per conversation; '' is the new one. */
   drafts: Record<string, Draft>; pickedModel: string | null; notice: string | null; update: UpdateState | null
+  /** The list of conversations is open. */
+  history: boolean
   /** What the buddy acts out. */
   mood: Mood
 }
-export const useNexus = create<State>(() => ({ ready: false, view: 'workspace', settings: null as unknown as Settings, models: [], status: null, usage: [], conversations: [], projects: [], active: null, projectId: null, messages: [], drafts: {}, pickedModel: null, notice: null, update: null, mood: 'free' }))
+export const useNexus = create<State>(() => ({ ready: false, view: 'workspace', settings: null as unknown as Settings, models: [], status: null, usage: [], conversations: [], projects: [], active: null, projectId: null, messages: [], drafts: {}, pickedModel: null, notice: null, update: null, history: localStorage.folded !== '1' && innerWidth > 900, mood: 'free' }))
+useNexus.subscribe((s, was) => { if (s.history !== was.history) localStorage.folded = s.history ? '0' : '1' })
 const { setState: set, getState: get } = useNexus
 
 export const fail = (e: unknown) => set({ notice: (e as Error).message })
@@ -26,14 +29,18 @@ export const useDraft = () => useNexus(s => s.drafts[s.active ?? ''] ?? EMPTY)
 export const setDraft = (d: Partial<Draft>, id = get().active ?? '') => set(s => ({ drafts: { ...s.drafts, [id]: { ...EMPTY, ...s.drafts[id], ...d } } }))
 
 export async function refreshAIs() { set({ status: null }); const [status, models] = await Promise.all([api.status(), api.models()]); set({ status, models }) }
+let later = 0, kept: Settings['theme'] | null = null
 export async function save(patch: Partial<Omit<Settings, 'claudePath'>>) {
   const before = get().settings; set({ settings: { ...before, ...patch } }) // the change shows at once
+  if (patch.theme && Object.keys(patch).length === 1) { // a slider moves many times a second: only where it stops is written down
+    clearTimeout(later); later = window.setTimeout(() => { api.saveSettings({ theme: get().settings.theme }).then(() => { kept = get().settings.theme }, e => { if (kept) set(s => ({ settings: { ...s.settings, theme: kept! } })); fail(e) }) }, 160); return
+  }
   try { await api.saveSettings(patch) } catch (e) { set({ settings: before }); fail(e); return }
   if (patch.integrations || patch.ollamaUrl) void refreshAIs(); else if (patch.modelEdits) set({ models: await api.models() })
 }
 export async function load() {
   const [settings, conversations, projects] = await Promise.all([api.settings(), api.conversations(), api.projects()])
-  set({ settings, conversations, projects, ready: true, update: await api.updateState() }); void refreshAIs()
+  kept = settings.theme; set({ settings, conversations, projects, ready: true, update: await api.updateState() }); void refreshAIs()
 }
 export async function open(id: string | null, projectId: string | null = null) {
   set({ active: id, view: 'workspace', messages: [], projectId: id ? get().conversations.find(c => c.id === id)?.projectId ?? null : projectId })

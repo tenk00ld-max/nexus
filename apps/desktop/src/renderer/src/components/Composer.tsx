@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Attachment } from '../../../shared/api.ts'
 import { useT, type Key } from '../i18n.ts'
 import { api, fail, save, send, setDraft, useDraft, useNexus } from '../store.ts'
+import { Select } from './Pop.tsx'
 import { Button, Icon } from './ui.tsx'
 
 const base64 = (b: ArrayBuffer) => new Promise<string>(ok => { const r = new FileReader(); r.onload = () => ok((r.result as string).split(',')[1] ?? ''); r.readAsDataURL(new Blob([b])) })
@@ -36,32 +37,32 @@ export function Composer({ busy }: { busy: boolean }) {
   }
   const changed = d.original !== null && d.original.trim() !== d.text.trim()
   return <div className="mx-auto w-full max-w-(--chat-width) px-4 pb-5">
-    <div data-perch className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2">
-      <div className="flex items-center see rounded-ctl border border-line bg-surface">
+    <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div data-perch="2" className="flex items-center see rounded-ctl border border-line bg-surface">
         <button type="button" title={t('optimize')} disabled={!d.text.trim() || working} onClick={() => improve(mode)} className="flex items-center gap-2 px-3 py-1.5 text-[0.93rem] font-medium transition-colors enabled:hover:text-glow"><Sparkle size={15} className="text-accent" />{working ? t('optimizing') : 'Prompt OP'}</button>
-        <select aria-label={t('mode')} value={mode} onChange={e => { const m = e.target.value as Mode; if (d.original !== null) void improve(m); else void save({ promptOp: { ...settings.promptOp, mode: m } }) }} className="bare border-l border-line bg-transparent py-1.5 pr-2 pl-2.5 text-[0.9rem] text-muted hover:text-text">{MODES.map(m => <option key={m} value={m}>{t(m)}</option>)}</select>
+        <Select label={t('mode')} value={mode} onChange={v => { const m = v as Mode; if (d.original !== null) void improve(m); else void save({ promptOp: { ...settings.promptOp, mode: m } }) }} className="border-l border-line py-1.5 pr-2 pl-2.5 text-[0.9rem] text-muted hover:text-text" options={MODES.map(m => ({ id: m, name: t(m), note: t(`${m}Note` as Key) }))} />
       </div>
       <div className="flex min-w-0 flex-1 items-center justify-end gap-2.5 text-[0.9rem] text-muted">
         <span className={`truncate ${route && !pickedModel && full ? 'see rounded-ctl bg-surface px-2.5 py-1' : ''}`} aria-live="polite">{route && !pickedModel && full && `${t(`t.${route.classification.task}` as Key)}: ${route.model.name}, ${t(`r.${route.reasons[0]}` as Key)}`}</span>
-        <select aria-label={t('model')} value={pickedModel ?? ''} onChange={e => useNexus.setState({ pickedModel: e.target.value || null })} className="bare see max-w-52 rounded-ctl border border-line bg-surface px-2.5 py-1.5 text-text"><option value="">{settings.router.enabled ? t('auto') : route?.model.name ?? t('auto')}</option>{models.filter(m => !settings.router.blocked.includes(m.id)).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
+        <span data-perch="3" className="see flex min-w-0 max-w-52 rounded-ctl border border-line bg-surface"><Select label={t('model')} align="end" value={pickedModel ?? ''} onChange={v => useNexus.setState({ pickedModel: v || null })} className="min-w-0 px-2.5 py-1.5 text-text" options={[{ id: '', name: settings.router.enabled ? t('auto') : route?.model.name ?? t('auto'), note: settings.router.enabled ? t('autoNote') : undefined }, ...models.filter(m => !settings.router.blocked.includes(m.id)).map(m => ({ id: m.id, name: m.name, note: m.local ? t('onThisPC') : `${t('quality')} ${m.quality}/5, ${t('speed').toLowerCase()} ${m.speed}/5` }))]} /></span>
       </div>
     </div>
-    {d.original !== null && report && <div className="rise frame mb-2 px-4 py-2.5 text-[0.9rem]">
+    {d.original !== null && report && <div data-perch="4" className="rise frame mb-2 px-4 py-2.5 text-[0.9rem]">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1"><span className="font-medium">{t(changed ? 'optimized' : 'unchanged')}</span>
         {changed && <span className="text-muted">{[...report.changes.map(c => `${t(`c.${c.id}` as Key)} (${c.count})`), `${report.tokensBefore} → ${report.tokensAfter} ${t('tokens')}`].join(', ')}</span>}
         {changed && <span className="ml-auto flex"><Button kind="quiet" onClick={() => setShow(!showOriginal)}>{t(showOriginal ? 'hideOriginal' : 'seeOriginal')}</Button><Button kind="quiet" onClick={() => { setDraft({ text: d.original!, original: null }); setReport(null); setShow(false) }}>{t('restore')}</Button></span>}</div>
       {report.ambiguities.length > 0 && <ul className="mt-1 flex flex-wrap gap-x-4 text-muted">{report.ambiguities.map((a, i) => <li key={i}>{t(`a.${a.id}` as Key)}{a.excerpt && <span className="text-glow"> {a.excerpt}</span>}</li>)}</ul>}
       {showOriginal && <p className="mt-2 max-h-40 overflow-y-auto border-t border-line pt-2 whitespace-pre-wrap text-muted select-text">{d.original}</p>}
     </div>}
-    <div className="composer rounded-card border border-line bg-surface transition-[border-color,box-shadow] duration-300 focus-within:border-accent/60">
+    <div data-perch="1" className={`composer ${working ? 'working' : ''} rounded-card border border-line bg-surface transition-[border-color,box-shadow] duration-300 focus-within:border-accent/60`}>
       {d.attachments.length > 0 && <ul className="flex flex-wrap gap-2 px-3 pt-3">{d.attachments.map((a, i) => <li key={i} className="flex items-center gap-2 rounded-ctl border border-line py-1 pr-1 pl-2 text-[0.9rem]">{a.kind === 'image' ? <img alt="" src={`data:${a.mime};base64,${a.data}`} className="size-7 rounded object-cover" /> : <FileText size={15} className="text-muted" />}<span className="max-w-44 truncate">{a.name}</span><Icon label={`${t('detach')} ${a.name}`} className="size-6!" onClick={() => setDraft({ attachments: d.attachments.filter((_, j) => j !== i) })}><X size={13} /></Icon></li>)}</ul>}
       <div className="flex items-end gap-2 p-2">
         <Icon label={t('attach')} className="size-9!" onClick={() => file.current!.click()}><Paperclip size={18} /></Icon><input ref={file} type="file" multiple hidden onChange={e => { void addFiles([...e.target.files!], d.attachments); e.target.value = '' }} />
         <textarea ref={box} rows={1} aria-label={t('write')} placeholder={t('write')} value={d.text} onChange={e => setDraft({ text: e.target.value })}
           onPaste={e => { if (e.clipboardData.files.length) { e.preventDefault(); void addFiles([...e.clipboardData.files], d.attachments) } }}
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!busy) void send() } }} className="max-h-[40vh] min-h-9 flex-1 resize-none bg-transparent py-1.5 leading-6 select-text" />
-        {busy ? <button type="button" aria-label={t('stop')} title={t('stop')} onClick={() => api.stop(active!)} className="grid size-9 shrink-0 place-items-center rounded-full border border-accent text-accent"><Square size={13} fill="currentColor" /></button>
-          : <button type="button" aria-label={t('send')} title={t('send')} disabled={!full} onClick={send} className="grid size-9 shrink-0 place-items-center rounded-full bg-accent text-on-accent transition-colors enabled:hover:bg-glow"><ArrowUp size={18} strokeWidth={2.4} /></button>}
+        {busy ? <button type="button" aria-label={t('stop')} title={t('stop')} onClick={() => api.stop(active!)} className="pop-in grid size-9 shrink-0 place-items-center rounded-full border border-accent text-accent"><Square size={13} fill="currentColor" /></button>
+          : <button type="button" aria-label={t('send')} title={t('send')} disabled={!full} onClick={send} className="send grid size-9 shrink-0 place-items-center rounded-full bg-accent text-on-accent transition-colors enabled:hover:bg-glow"><ArrowUp size={18} strokeWidth={2.4} /></button>}
       </div>
     </div>
   </div>

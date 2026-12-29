@@ -12,6 +12,10 @@ export interface Theme {
   transparency: number
   /** A picture stored inside the theme as a data URL, or null. */
   wallpaper: string | null
+  /** Blur of the wallpaper, 0 to 40 pixels. */
+  wallpaperBlur: number
+  /** How much of the wallpaper's own light is kept, 10 to 100. */
+  wallpaperLight: number
   animations: boolean
   sounds: boolean
   sidebar: 'left' | 'right'
@@ -38,7 +42,7 @@ export const BUBBLES = ['filled', 'tinted', 'outline'] as const
 export const FONTS = ['Mona Sans', 'Atkinson Hyperlegible', 'Literata', 'JetBrains Mono', 'System'] as const
 export const NEXUS_THEME: Theme = {
   name: 'Nexus', colors: { bg: '#080808', panel: '#101010', surface: '#191919', accent: '#FF7628', secondary: '#FF963D', glow: '#FF963D', text: '#F5F5F5', muted: '#929292' },
-  font: 'Mona Sans', textSize: 15, radius: 12, transparency: 30, wallpaper: null, animations: true, sounds: false, sidebar: 'left', density: 'comfortable',
+  font: 'Mona Sans', textSize: 15, radius: 12, transparency: 30, wallpaper: null, wallpaperBlur: 0, wallpaperLight: 45, animations: true, sounds: false, sidebar: 'left', density: 'comfortable',
   backdrop: 'stars', panels: 'glass', bubbles: 'filled', titleFont: 'Mona Sans', titleWidth: 125, halo: 40, lines: 9, chatWidth: 800, hole: true
 }
 const look = (name: string, [bg, panel, surface, accent, secondary, glow, text, muted]: string[], more: Partial<Theme> = {}): Theme => ({ ...NEXUS_THEME, name, colors: { bg, panel, surface, accent, secondary, glow, text, muted } as Theme['colors'], ...more })
@@ -61,7 +65,7 @@ export const MAX_WALLPAPER = 12_000_000
 export function parseTheme(input: unknown): Theme {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('not-a-theme')
   const i = input as Record<string, unknown>, bad = (k: string): never => { throw new Error(`invalid:${k}`) }
-  const num = (k: 'textSize' | 'radius' | 'transparency' | 'titleWidth' | 'halo' | 'lines' | 'chatWidth', lo: number, hi: number) => {
+  const num = (k: 'textSize' | 'radius' | 'transparency' | 'titleWidth' | 'halo' | 'lines' | 'chatWidth' | 'wallpaperBlur' | 'wallpaperLight', lo: number, hi: number) => {
     const v = i[k]; return v === undefined ? NEXUS_THEME[k] : typeof v === 'number' && v >= lo && v <= hi ? v : bad(k)
   }
   const bool = (k: 'animations' | 'sounds' | 'hole') => { const v = i[k]; return v === undefined ? NEXUS_THEME[k] : typeof v === 'boolean' ? v : bad(k) }
@@ -75,7 +79,7 @@ export function parseTheme(input: unknown): Theme {
   const w = i.wallpaper ?? null
   const wallpaper = w === null ? null : typeof w === 'string' && w.length <= MAX_WALLPAPER && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(w) ? w : bad('wallpaper')
   const name = i.name === undefined ? 'Theme' : typeof i.name === 'string' && i.name.trim() ? i.name.trim().slice(0, 60) : bad('name')
-  return { name, colors, font: face('font'), titleFont: face('titleFont'), titleWidth: num('titleWidth', 75, 125), halo: num('halo', 0, 100), lines: num('lines', 0, 30), chatWidth: num('chatWidth', 560, 1400), hole: bool('hole'), backdrop: one('backdrop', BACKDROPS), panels: one('panels', PANELS), bubbles: one('bubbles', BUBBLES), textSize: num('textSize', 12, 22), radius: num('radius', 0, 28), transparency: num('transparency', 0, 60), wallpaper, animations: bool('animations'), sounds: bool('sounds'), sidebar: one('sidebar', ['left', 'right'] as const), density: one('density', ['comfortable', 'compact'] as const) }
+  return { name, colors, font: face('font'), titleFont: face('titleFont'), titleWidth: num('titleWidth', 75, 125), halo: num('halo', 0, 100), lines: num('lines', 0, 30), chatWidth: num('chatWidth', 560, 1400), hole: bool('hole'), backdrop: one('backdrop', BACKDROPS), panels: one('panels', PANELS), bubbles: one('bubbles', BUBBLES), textSize: num('textSize', 12, 22), radius: num('radius', 0, 28), transparency: num('transparency', 0, 60), wallpaper, wallpaperBlur: num('wallpaperBlur', 0, 40), wallpaperLight: num('wallpaperLight', 10, 100), animations: bool('animations'), sounds: bool('sounds'), sidebar: one('sidebar', ['left', 'right'] as const), density: one('density', ['comfortable', 'compact'] as const) }
 }
 
 const luminance = (hex: string) => {

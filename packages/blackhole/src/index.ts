@@ -18,15 +18,18 @@ export interface BlackHoleOptions {
   maxPixels?: number
   /** The view leans slightly towards the pointer. */
   pointer?: boolean
+  /** Colour behind the wallpaper, and how much of the wallpaper's own light is kept, 0 to 1. Only used with `wall`. */
+  ground?: string
+  light?: number
 }
-export interface BlackHole { set(o: BlackHoleOptions): void; /** Cheap change for every frame: position, size, light. */ move(o: Pick<BlackHoleOptions, 'center' | 'zoom' | 'tilt' | 'roll' | 'flare'>): void; destroy(): void; /** False when WebGL is missing. */ ok: boolean }
+export interface BlackHole { set(o: BlackHoleOptions): void; /** Cheap change for every frame: position, size, light. */ move(o: Pick<BlackHoleOptions, 'center' | 'zoom' | 'tilt' | 'roll' | 'flare'>): void; /** A picture that fills the window behind the canvas. The hole bends it; null gives a clear background back. */ wall(picture: HTMLCanvasElement | null): void; destroy(): void; /** False when WebGL is missing. */ ok: boolean }
 
 const rgb = (h: string) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255) as [number, number, number]
 
 export function mountBlackHole(canvas: HTMLCanvasElement, options: BlackHoleOptions = {}): BlackHole {
   let o = options
   const gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: 'low-power' })
-  const none = { ok: false, set() {}, move() {}, destroy() {} }
+  const none = { ok: false, set() {}, move() {}, wall() {}, destroy() {} }
   if (!gl) return none
   const compile = (type: number, src: string) => { const s = gl.createShader(type)!; gl.shaderSource(s, src); gl.compileShader(s); return s }
   let u: Record<string, WebGLUniformLocation | null> = {}
@@ -35,16 +38,24 @@ export function mountBlackHole(canvas: HTMLCanvasElement, options: BlackHoleOpti
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return false
     gl.useProgram(prog); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
     const p = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(p); gl.vertexAttribPointer(p, 2, gl.FLOAT, false, 0, 0)
-    u = Object.fromEntries(['size', 'center', 'tilt', 'time', 'zoom', 'stars', 'roll', 'flare', 'accent', 'glow', 'hot'].map(n => [n, gl.getUniformLocation(prog, n)]))
-    return true
+    u = Object.fromEntries(['size', 'center', 'tilt', 'time', 'zoom', 'stars', 'roll', 'flare', 'accent', 'glow', 'hot', 'wall', 'lens', 'frame', 'ground', 'light'].map(n => [n, gl.getUniformLocation(prog, n)]))
+    hung = null; return true
+  }
+  let picture: HTMLCanvasElement | null = null, hung: WebGLTexture | null = null, box = canvas.getBoundingClientRect()
+  const hang = () => {
+    if (!picture) return
+    if (!hung) { hung = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, hung); for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]] as const) gl.texParameteri(gl.TEXTURE_2D, k, v) }
+    gl.bindTexture(gl.TEXTURE_2D, hung); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, picture)
   }
   if (!setup()) return none
 
+  // Without a real graphics card the processor draws every ray: far fewer of them, far less often.
+  const info = gl.getExtension('WEBGL_debug_renderer_info'), weak = /swiftshader|llvmpipe|software|basic render/i.test(String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)))
   const calm = matchMedia('(prefers-reduced-motion: reduce)')
-  let frame = 0, visible = true, quality = 1, last = 0, slow = 0, clock = 40, lean = [0, 0] as [number, number], aim = [0, 0] as [number, number]
+  let frame = 0, visible = true, quality = weak ? 0.08 : 1, last = 0, slow = 0, fast = 0, tries = weak ? 2 : 0, age = 0, clock = 40, lean = [0, 0] as [number, number], aim = [0, 0] as [number, number]
   const moving = () => o.animate !== false && !calm.matches
   const resize = () => {
-    const box = canvas.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2), w = box.width * dpr, h = box.height * dpr
+    box = canvas.getBoundingClientRect(); const dpr = Math.min(devicePixelRatio || 1, 2), w = box.width * dpr, h = box.height * dpr
     const k = Math.min(1, Math.sqrt((o.maxPixels ?? 900_000) * quality / Math.max(1, w * h)))
     canvas.width = Math.max(1, Math.round(w * k)); canvas.height = Math.max(1, Math.round(h * k))
   }
@@ -54,14 +65,17 @@ export function mountBlackHole(canvas: HTMLCanvasElement, options: BlackHoleOpti
     gl.uniform2f(u.tilt!, (o.tilt ?? 0.13) + lean[1] * 0.05, lean[0] * 0.12); gl.uniform1f(u.time!, clock)
     gl.uniform1f(u.zoom!, o.zoom ?? 1); gl.uniform1f(u.stars!, o.stars ?? 0); gl.uniform1f(u.roll!, o.roll ?? -0.16); gl.uniform1f(u.flare!, o.flare ?? 0)
     gl.uniform3f(u.accent!, ...rgb(o.accent ?? '#FF7628')); gl.uniform3f(u.glow!, ...rgb(o.glow ?? '#FF963D')); gl.uniform3f(u.hot!, 1, 0.93, 0.84)
+    gl.uniform1f(u.lens!, picture ? 1 : 0); gl.uniform4f(u.frame!, box.left / innerWidth, 1 - box.bottom / innerHeight, box.width / innerWidth, box.height / innerHeight); gl.uniform3f(u.ground!, ...rgb(o.ground ?? '#000000')); gl.uniform1f(u.light!, o.light ?? 1); gl.uniform1i(u.wall!, 0)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
   const tick = (now: number) => {
     frame = requestAnimationFrame(tick)
-    const dt = now - last; if (dt < 30) return // about 30 pictures a second is enough for slow gas
-    if (last && dt < 1000) { clock += dt / 1000; slow = dt > 60 ? slow + 1 : Math.max(0, slow - 0.5) }
+    const dt = now - last; if (dt < (weak ? 120 : 30)) return // about 30 pictures a second is enough for slow gas
+    if (last && dt < 6000) { clock += Math.min(dt, 100) / 1000; age += dt; if (dt > 170 && !weak) slow += 4; else if (age > 2500) { slow = dt > 60 ? slow + 1 : Math.max(0, slow - 0.5); fast = dt < 42 ? fast + 1 : 0 } }
     last = now
-    if (slow > 12 && quality > 0.2) { quality *= 0.6; slow = 0; resize() }
+    // Start-up is always slow: judge the PC after it, and try a finer picture again when there is room.
+    if (slow > 12 && quality > 0.1) { quality *= dt > 170 ? 0.4 : 0.7; if (dt > 170) tries = 2; slow = fast = 0; resize() } else if (fast > 240 && quality < 1 && tries < 2) { quality = Math.min(1, quality / 0.7); fast = 0; tries++; resize() }
+    if (picture) box = canvas.getBoundingClientRect() // the picture stays still when a side pane slides
     lean = [lean[0] + (aim[0] - lean[0]) * 0.05, lean[1] + (aim[1] - lean[1]) * 0.05]; draw()
   }
   const update = () => {
@@ -70,7 +84,7 @@ export function mountBlackHole(canvas: HTMLCanvasElement, options: BlackHoleOpti
   }
   const point = (e: PointerEvent) => { if (o.pointer) aim = [e.clientX / innerWidth * 2 - 1, e.clientY / innerHeight * 2 - 1] }
   const sizes = new ResizeObserver(() => { resize(); draw() }), seen = new IntersectionObserver(([e]) => { visible = !!e?.isIntersecting; update() })
-  const lost = (e: Event) => { e.preventDefault(); cancelAnimationFrame(frame) }, back = () => { if (setup()) update() }
+  const lost = (e: Event) => { e.preventDefault(); cancelAnimationFrame(frame) }, back = () => { if (setup()) { hang(); update() } }
   sizes.observe(canvas); seen.observe(canvas); addEventListener('pointermove', point, { passive: true })
   document.addEventListener('visibilitychange', update); calm.addEventListener('change', update)
   canvas.addEventListener('webglcontextlost', lost); canvas.addEventListener('webglcontextrestored', back)
@@ -78,6 +92,7 @@ export function mountBlackHole(canvas: HTMLCanvasElement, options: BlackHoleOpti
   return {
     ok: true,
     set(n) { o = { ...o, ...n }; resize(); update() },
+    wall(p) { picture = p; hang(); if (!moving()) draw() },
     move(n) { o = { ...o, ...n }; if (!moving()) draw() },
     destroy() {
       cancelAnimationFrame(frame); sizes.disconnect(); seen.disconnect(); removeEventListener('pointermove', point)

@@ -18,6 +18,8 @@ Needs Node 22 or later.
 - `packages/core`: Prompt OP, router, personalities, themes. No network, no files.
 - `packages/blackhole`: the black hole and the mark.
 - `packages/buddy`: the Minecraft character. `pose.ts` holds the animations, `skin.ts` reads skins.
+- `apps/desktop/src/renderer/src/wallpaper.ts`: the wallpaper as drawn on screen; the black hole bends that same picture.
+- `apps/desktop/src/renderer/src/buddy-lines.ts`: what the buddy says.
 - `apps/desktop`: the app. `main` holds data and AIs, `preload` is the only door, `renderer` is the window.
 - `apps/site`: the site. Its demos run `packages/core`.
 - `docs/superpowers`: design and plan.

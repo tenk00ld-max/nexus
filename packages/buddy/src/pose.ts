@@ -2,7 +2,7 @@
 export const JOINTS = ['up', 'pitch', 'roll', 'lean', 'twist', 'headX', 'headY', 'headZ', 'raX', 'raY', 'raZ', 'reX', 'laX', 'laY', 'laZ', 'leX', 'rlX', 'rlZ', 'rkX', 'llX', 'llZ', 'lkX', 'yaw', 'squash'] as const
 export type Joint = (typeof JOINTS)[number]
 export type Pose = Partial<Record<Joint, number>>
-export type Act = 'idle' | 'walk' | 'run' | 'think' | 'write' | 'sit' | 'sleep' | 'wave' | 'happy' | 'sad' | 'crouch' | 'air' | 'fall' | 'held' | 'land' | 'stretch' | 'dance'
+export type Act = 'idle' | 'walk' | 'run' | 'think' | 'write' | 'sit' | 'sleep' | 'wave' | 'happy' | 'sad' | 'crouch' | 'air' | 'fall' | 'held' | 'land' | 'stretch' | 'dance' | 'climb' | 'cling' | 'slide' | 'hang' | 'pull' | 'look' | 'yawn' | 'pushup' | 'spin' | 'knock' | 'clap'
 
 const { sin, cos, abs, PI, max, min } = Math
 const beat = (t: number, hz: number, shift = 0) => sin(t * hz * 2 * PI + shift)
@@ -31,8 +31,23 @@ export function pose(act: Act, t: number, speed = 1): Pose {
     case 'fall': return { raZ: -2.1 + beat(t, 3.1) * 0.45, laZ: 2.1 + beat(t, 3.4) * 0.45, rlX: beat(t, 2.4) * 0.6, llX: -beat(t, 2.4) * 0.6, rkX: 0.6, lkX: 0.6, headX: 0.2, squash: 0.05 }
     case 'held': return { raZ: -2.9, laZ: 2.9, raX: beat(t, 0.8) * 0.1, laX: -beat(t, 0.8) * 0.1, rlX: beat(t, 0.9) * 0.28, llX: -beat(t, 0.9) * 0.28, rkX: 0.35, lkX: 0.35, headX: -0.12, squash: 0.04 }
     case 'stretch': { const k = ease(t / 0.7) * ease((2.4 - t) / 0.6); return { up: k * 0.5, squash: k * 0.05, raZ: -2.95 * k, laZ: 2.95 * k, reX: -0.25 * k, leX: -0.25 * k, headX: -0.35 * k, lean: -0.13 * k, roll: k * beat(t, 0.45) * 0.09 } }
+    // On a wall, seen from the side: hands and feet take turns.
+    case 'climb': { const s = sin(t * 9.5 * speed), a = max(0, s), b = max(0, -s); return { up: abs(cos(t * 9.5 * speed)) * 0.9, lean: 0.1, headX: -0.42, raX: -2.25 - a * 0.65, laX: -2.25 - b * 0.65, reX: -0.35 - b * 0.7, leX: -0.35 - a * 0.7, rlX: -0.55 - b * 0.75, llX: -0.55 - a * 0.75, rkX: 0.85 + b * 0.55, lkX: 0.85 + a * 0.55, twist: s * 0.12 } }
+    // Resting on a wall: one hand lets go, for the view.
+    case 'cling': return { up: breath * 0.2, lean: -0.24, headX: -0.05 + beat(t, 0.17) * 0.12, headY: 0.55 + beat(t, 0.13) * 0.5, raX: -2.5, reX: -0.25, laX: 0.3 + beat(t, 0.6) * 0.16, laZ: 0.75 + beat(t, 0.5) * 0.12, leX: -0.3, rlX: -1.0, rkX: 1.3, llX: -0.35, lkX: 0.75 }
+    case 'slide': return { lean: 0.05, headX: 0.42, raX: -2.7 + beat(t, 6) * 0.05, laX: -2.55 - beat(t, 6) * 0.05, reX: -0.2, leX: -0.2, rlX: -0.75, llX: -0.95, rkX: 0.95, lkX: 1.15, squash: 0.03 }
+    // By the fingers from an edge, back to us.
+    case 'hang': { const kick = min(1, t * 2), s = beat(t, 0.95) * kick; return { roll: s * 0.09, raX: -3.02, laX: -3.02, raZ: 0.1, laZ: -0.1, headX: -0.35, headZ: -s * 0.12, rlX: s * 0.5, llX: -s * 0.5, rkX: 0.35 + max(0, -s) * 0.7, lkX: 0.35 + max(0, s) * 0.7, squash: 0.05 } }
+    case 'pull': { const k = ease(t / 0.55); return { lean: 0.5 * sin(k * PI), headX: -0.3 + k * 0.3, raX: -3.02 + k * 2.75, laX: -3.02 + k * 2.75, reX: -1.5 * sin(k * PI), leX: -1.5 * sin(k * PI), raZ: -0.35 * k, laZ: 0.35 * k, rlX: -1.65 * sin(k * PI), rkX: 1.9 * sin(k * PI), llX: 0.2 * (1 - k), lkX: 0.5 * sin(k * PI) } }
+    case 'look': { const turn = beat(t, 0.24); return { up: breath * 0.1, lean: 0.1, headX: 0.02, headY: turn * 0.75, twist: turn * 0.25, raX: -1.75, raZ: 0.42, reX: -1.55, laZ: 0.5, leX: -1.1, laX: 0.25, rlZ: -0.06, llZ: 0.06 } }
+    case 'yawn': { const k = ease(t / 0.8) * ease((2.6 - t) / 0.7); return { up: k * 0.3, lean: -0.1 * k, headX: -0.5 * k, raX: -1.85 * k, raZ: 0.35 * k, reX: -1.75 * k, laZ: 1.9 * k, leX: -0.7 * k, squash: k * 0.04, roll: k * 0.05 } }
+    case 'pushup': { const d = (1 - cos(t * 2 * PI * 0.8)) / 2; return { up: -5.6 - d * 2.6, pitch: 1.33 + d * 0.12, headX: -0.5, raX: -1.42 + d * 0.75, laX: -1.42 + d * 0.75, reX: -d * 1.5, leX: -d * 1.5, rlX: 0.05, llX: 0.05 } }
+    case 'spin': { const h = sin(max(0, min(1, (t - 0.18) / 0.62)) * PI), low = t < 0.18 ? sin(t / 0.18 * PI) : t > 0.8 ? max(0, sin((t - 0.8) / 0.25 * PI)) : 0; return { up: h * 9 - low * 2.4, squash: h * 0.05 - low * 0.08, raX: -0.5 * h, laX: -0.5 * h, raZ: 0.35 * h, laZ: -0.35 * h, reX: -1.9 * h, leX: -1.9 * h, rlX: -low * 0.6, llX: -low * 0.6, rkX: low * 1.1 + h * 0.5, lkX: low * 1.1 + h * 0.5 } }
+    // On the glass of the screen.
+    case 'knock': { const w = t % 1.5, tap = w < 0.75 ? max(0, sin(w / 0.25 * PI * 2)) : 0; return { lean: 0.24, headX: -0.12, headZ: 0.12, raX: -1.75 - tap * 0.32, reX: -0.75 + tap * 0.6, raZ: 0.12, laX: -0.25, laZ: 0.15, leX: -0.5, rlX: -0.12, llX: 0.12 } }
+    case 'clap': { const c = abs(beat(t, 1.9)); return { up: abs(beat(t, 1.9)) * 0.7, headX: -0.1, headZ: beat(t, 0.95) * 0.1, raX: -1.35, laX: -1.35, raZ: 0.62 - c * 0.5, laZ: -0.62 + c * 0.5, reX: -0.55, leX: -0.55 } }
     case 'dance': { const s = beat(t, 1), d = beat(t, 2); return { up: abs(s) * 1.3 - 0.8, roll: s * 0.11, twist: s * 0.36, headZ: -s * 0.2, raX: -1.2 + d * 0.4, laX: -1.2 - d * 0.4, reX: -1.3 - d * 0.35, leX: -1.3 + d * 0.35, rlX: -max(0, s) * 0.5, rkX: max(0, s) * 0.9 + 0.12, llX: -max(0, -s) * 0.5, lkX: max(0, -s) * 0.9 + 0.12 } }
   }
 }
 /** How quickly the joints follow: fast for hits and steps, slow for settling down. */
-export const pace = (a: Act) => ({ walk: 18, run: 22, write: 11, happy: 20, land: 26, crouch: 24, air: 14, fall: 15, held: 12, dance: 15, wave: 13, sleep: 3.4, sit: 6, think: 6, sad: 5, idle: 7, stretch: 9 })[a]
+export const pace = (a: Act) => ({ walk: 18, run: 22, write: 11, happy: 20, land: 26, crouch: 24, air: 14, fall: 15, held: 12, dance: 15, wave: 13, sleep: 3.4, sit: 6, think: 6, sad: 5, idle: 7, stretch: 9, climb: 20, cling: 7, slide: 14, hang: 13, pull: 24, look: 7, yawn: 8, pushup: 14, spin: 22, knock: 18, clap: 18 })[a]

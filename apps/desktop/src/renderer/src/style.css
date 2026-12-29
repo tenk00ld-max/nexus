@@ -17,10 +17,10 @@ html { font-size: var(--text-size) }
 body { margin: 0; height: 100vh; overflow: hidden; background: var(--bg); isolation: isolate; color: var(--text); font-family: var(--font); line-height: 1.55; user-select: none; -webkit-font-smoothing: antialiased }
 #root { height: 100% }
 /* The window has no title bar of its own: the top of the app moves it. */
-.drag { -webkit-app-region: drag } .drag > *, .drag a, .drag button, .drag select, .drag input { -webkit-app-region: no-drag }
+.drag { -webkit-app-region: drag } .drag > *, .drag a, .drag button, .drag input { -webkit-app-region: no-drag }
 .chrome { padding-right: calc(0.75rem + 100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)) }
-.right-bar .chrome { padding-right: 0.75rem } .right-bar nav { padding-top: calc(env(titlebar-area-height, 0px) + 0.6rem) }
-button, [role='button'], select { cursor: pointer }
+.right-bar .history { padding-top: env(titlebar-area-height, 0px) }
+button, [role='button'], [role='option'] { cursor: pointer }
 button:disabled { cursor: not-allowed; opacity: 0.45 }
 :focus-visible { outline: 2px solid var(--glow); outline-offset: 2px }
 textarea:focus-visible, .bare:focus-visible { outline: none }
@@ -28,7 +28,6 @@ textarea:focus-visible, .bare:focus-visible { outline: none }
 ::selection { background: color-mix(in srgb, var(--accent) 40%, transparent) }
 ::-webkit-scrollbar { width: 10px; height: 10px }
 ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text) 14%, transparent); border: 3px solid transparent; background-clip: content-box; border-radius: 9px }
-option { background: var(--surface); color: var(--text) }
 
 @layer components {
   /* Titles use the wide cut of Mona Sans, light: calm and unmistakable. */
@@ -42,12 +41,13 @@ option { background: var(--surface); color: var(--text) }
 .wallpapered .hello { background: color-mix(in srgb, var(--panel) var(--panel-opacity), transparent); border: 1px solid var(--line); border-radius: calc(var(--radius) * 1.3) }
 .wallpapered :is(.frame, .composer, .said, .see, .hello), .p-glass :is(.frame, .composer, .said, .see) { backdrop-filter: blur(18px) saturate(140%) }
 dialog { margin: auto; color: var(--text); background: color-mix(in srgb, var(--panel) 88%, transparent); backdrop-filter: blur(26px) saturate(150%); border: 1px solid var(--line); border-radius: calc(var(--radius) * 1.6); box-shadow: 0 40px 120px -30px rgb(0 0 0 / 0.9) }
-dialog::backdrop { background: color-mix(in srgb, var(--bg) 60%, transparent) }
+dialog[open] { animation: unfold 0.4s cubic-bezier(0.2, 1.2, 0.35, 1) } dialog::backdrop { background: color-mix(in srgb, var(--bg) 60%, transparent) }
 .wallpapered .glass, .p-glass .glass { backdrop-filter: blur(22px) saturate(140%) }
 .p-glass .glass { background: linear-gradient(160deg, color-mix(in srgb, var(--text) 7%, transparent), transparent 45%), color-mix(in srgb, var(--panel) calc(var(--panel-opacity) - 25%), transparent) }
 .wallpapered .glass { background: color-mix(in srgb, var(--panel) calc(var(--panel-opacity) + 8%), transparent) }
-.wallpapered main header :is(select, button) { background: color-mix(in srgb, var(--panel) var(--panel-opacity), transparent); color: var(--text) }
-.p-floating .glass { margin: 0.6rem; border: 1px solid var(--line); border-radius: calc(var(--radius) * 1.3); box-shadow: 0 18px 50px -20px rgb(0 0 0 / 0.7) } .p-floating nav.glass { margin-right: 0 }
+main header :is(.select) { border-radius: calc(var(--radius) * 0.7) }
+.wallpapered main header button { background: color-mix(in srgb, var(--panel) var(--panel-opacity), transparent); color: var(--text) }
+.p-floating .glass { margin: 0.6rem; border: 1px solid var(--line); border-radius: calc(var(--radius) * 1.3); box-shadow: 0 18px 50px -20px rgb(0 0 0 / 0.7) }
 
 /* Your own messages */
 .said { background: var(--surface-see) }
@@ -57,7 +57,7 @@ dialog::backdrop { background: color-mix(in srgb, var(--bg) 60%, transparent) }
 /* Light, all driven by one slider */
 .composer:focus-within { box-shadow: 0 0 calc(70px * var(--halo)) calc(-14px * var(--halo)) color-mix(in srgb, var(--accent) 75%, transparent) }
 nav [aria-current='page'] { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) calc(34% * var(--halo) + 5%), transparent), color-mix(in srgb, var(--text) 5%, transparent)) }
-nav .mark { filter: drop-shadow(0 0 calc(14px * var(--halo)) var(--accent)) }
+.history .mark { filter: drop-shadow(0 0 calc(14px * var(--halo)) var(--accent)) }
 
 /* Scenery */
 .backdrop { position: absolute; inset: 0; z-index: -20; overflow: hidden; pointer-events: none; background: var(--bg) }
@@ -88,6 +88,62 @@ nav .mark { filter: drop-shadow(0 0 calc(14px * var(--halo)) var(--accent)) }
 /* Light going round the hole, while an answer is on its way. */
 @keyframes orbit { to { transform: rotate(360deg) } }
 .thinking .ring { transform-origin: 32px 32px; animation: orbit 2.4s linear infinite }
+
+/* The wallpaper: its own light, and it comes up softly. */
+.wallpaper { position: absolute; inset: 0; z-index: -10; width: 100%; height: 100%; opacity: 0; transition: opacity 0.7s var(--out) }
+.wallpaper.there { opacity: var(--light) }
+/* While a wallpaper slider is held, the page lets you see what you are changing. */
+.frame, .frame > * { transition: background-color 0.3s, opacity 0.3s }
+.peek main .frame { background: transparent; border-color: transparent; backdrop-filter: none !important }
+.peek main .frame :is(header, [role='tablist'], section) { opacity: 0.12 } .peek main section:has(input:active) { opacity: 1 !important } .peek section:has(input:active) > div:not(:has(input:active)), .peek section:has(input:active) > label { opacity: 0.12 }
+.peek .grid:has(input:active) { background: color-mix(in srgb, var(--panel) 88%, transparent); border-radius: var(--radius); box-shadow: 0 0 0 0.8rem color-mix(in srgb, var(--panel) 88%, transparent) }
+
+/* Side panes slide out of the way and give their room back. */
+.drawer { --w: calc(17rem * var(--gap) + var(--around, 0rem)); transition: margin 0.42s cubic-bezier(0.3, 0.9, 0.2, 1), opacity 0.3s } .drawer.broad { --w: calc(19.5rem * var(--gap) + var(--around, 0rem)) } .p-floating { --around: 0.6rem }
+.at-left { left: 0 } .at-right { right: 0 }
+.drawer.shut { opacity: 0; visibility: hidden; transition: margin 0.42s cubic-bezier(0.3, 0.9, 0.2, 1), opacity 0.3s, visibility 0s 0.42s } .drawer.at-left.shut { margin-left: calc(-1 * var(--w)) } .drawer.at-right.shut { margin-right: calc(-1 * var(--w)) }
+
+/* Lists and menus that open out of their button */
+.pop { position: fixed; z-index: 60; overflow-y: auto; border: 1px solid var(--line); border-radius: calc(var(--radius) * 1.1); background: linear-gradient(160deg, color-mix(in srgb, var(--text) 5%, transparent), transparent 50%), color-mix(in srgb, var(--panel) 90%, transparent); backdrop-filter: blur(24px) saturate(150%); box-shadow: 0 24px 60px -18px rgb(0 0 0 / 0.75); animation: unfold 0.3s cubic-bezier(0.2, 1.25, 0.35, 1) }
+.pop.out { pointer-events: none; animation: fold 0.15s ease-in forwards }
+@keyframes unfold { from { opacity: 0; transform: scale(0.86, 0.6) } } @keyframes fold { to { opacity: 0; transform: scale(0.92, 0.75) } }
+.options { padding: 0.35rem; font-size: 0.95rem; max-width: 22rem }
+.options li { display: flex; align-items: center; gap: 0.55rem; padding: 0.42rem 0.85rem 0.42rem 0.5rem; border-radius: calc(var(--radius) * 0.7); transition: background-color 0.12s, translate 0.25s var(--out); animation: fan 0.34s var(--out) backwards; animation-delay: calc(var(--i) * 22ms) }
+.options li[data-on] { background: color-mix(in srgb, var(--accent) 15%, transparent); translate: 2px 0 }
+.options .here { display: grid; place-items: center; width: 1.25rem; flex: none } .options .here .mark { animation: land 0.5s cubic-bezier(0.2, 1.6, 0.4, 1) backwards 0.08s }
+@keyframes land { from { transform: scale(0) rotate(-160deg) } }
+.select { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; text-align: left; white-space: nowrap; transition: color 0.2s, border-color 0.2s, background-color 0.2s }
+.chevron { width: 0.75rem; height: 0.75rem; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; opacity: 0.7; transition: transform 0.35s cubic-bezier(0.2, 1.5, 0.4, 1) }
+.select[aria-expanded='true'] .chevron { transform: rotate(180deg) } .select[aria-expanded='true'] { color: var(--text) }
+.gear { transition: transform 0.7s cubic-bezier(0.2, 1.4, 0.4, 1) } button:hover > .gear { transform: rotate(45deg) } button > .gear.turned { transform: rotate(180deg) }
+.fan { animation: fan 0.38s var(--out) backwards; animation-delay: calc(var(--i, 0) * 26ms) }
+@keyframes fan { from { opacity: 0; transform: translateY(-7px) } }
+
+/* Hands on: things answer when touched */
+.press { transition: background-color 0.2s, border-color 0.2s, color 0.2s, transform 0.35s cubic-bezier(0.2, 1.8, 0.4, 1) } .press:active:not(:disabled) { transform: scale(0.93); transition-duration: 0.2s, 0.2s, 0.2s, 0.06s }
+.knob::after { transition: transform 0.38s cubic-bezier(0.25, 1.7, 0.4, 1), width 0.2s } label:active > .knob::after { width: 1.25rem }
+.glide { transition: left 0.36s cubic-bezier(0.25, 1.25, 0.4, 1), top 0.36s var(--out), width 0.36s cubic-bezier(0.25, 1.25, 0.4, 1), height 0.2s }
+.send { transition: background-color 0.2s, opacity 0.2s, transform 0.4s cubic-bezier(0.2, 1.8, 0.4, 1) } .send:disabled { transform: scale(0.86) } .send:enabled:hover svg { animation: lift 0.45s var(--out) } .send:active:enabled { transform: scale(0.88) }
+@keyframes lift { 45% { transform: translateY(-14px); opacity: 0 } 46% { transform: translateY(14px); opacity: 0 } }
+.pop-in { animation: pop-in 0.4s cubic-bezier(0.2, 1.7, 0.4, 1) } @keyframes pop-in { from { opacity: 0; transform: scale(0.5) } }
+.arrive { animation: arrive 0.42s var(--out) } @keyframes arrive { from { opacity: 0; transform: translateY(12px) scale(0.99) } }
+.back svg { transition: transform 0.3s var(--out) } .back:hover svg { transform: translateX(-3px) }
+.sent { transform-origin: 100% 100%; animation: sent 0.5s cubic-bezier(0.2, 1.25, 0.4, 1) } @keyframes sent { from { opacity: 0; transform: translateY(46px) scale(0.86) } }
+input[type='range'] { appearance: none; height: 1.4rem; background: none; cursor: grab } input[type='range']:active { cursor: grabbing }
+input[type='range']::-webkit-slider-runnable-track { height: 5px; border-radius: 9px; background: linear-gradient(90deg, var(--accent) var(--fill, 50%), color-mix(in srgb, var(--text) 14%, transparent) var(--fill, 50%)) }
+input[type='range']::-webkit-slider-thumb { appearance: none; width: 17px; height: 17px; margin-top: -6px; border-radius: 50%; border: 4px solid var(--accent); background: var(--bg); box-shadow: 0 0 0 1px var(--panel); transition: transform 0.3s cubic-bezier(0.2, 1.8, 0.4, 1) }
+input[type='range']:hover::-webkit-slider-thumb { transform: scale(1.12) } input[type='range']:active::-webkit-slider-thumb { transform: scale(1.35, 0.95) }
+
+/* The question comes out of the hole, letter by letter */
+.letter { display: inline-block; animation: spit 0.9s cubic-bezier(0.2, 1, 0.3, 1) backwards; animation-delay: calc(0.25s + var(--i) * 28ms) }
+@keyframes spit { from { opacity: 0; filter: blur(5px); transform: translateY(-13rem) scale(0.25, 2.8) } 55% { opacity: 1; filter: blur(0) } }
+
+/* A light circles the edge while an answer or a prompt is being written */
+@property --turn { syntax: '<angle>'; inherits: false; initial-value: 0deg }
+@keyframes turn { to { --turn: 360deg } }
+.orbiting, .composer.working { position: relative }
+.orbiting::before, .composer.working::before { content: ''; position: absolute; inset: -1px; padding: 1.5px; border-radius: inherit; pointer-events: none; background: conic-gradient(from var(--turn), transparent 62%, var(--accent) 88%, var(--glow) 97%, transparent); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); animation: turn 2.6s linear infinite } .composer.working::before { animation-duration: 0.9s }
+
 @keyframes rise { from { opacity: 0; transform: translateY(6px) } }
 .rise { animation: rise 0.35s var(--out) }
 .still *, .still { animation: none !important; transition: none !important }

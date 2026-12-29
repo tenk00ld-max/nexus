@@ -1,6 +1,6 @@
 // Drives the built app like a person would, with a stand-in for Claude Code and for Ollama.
 import assert from 'node:assert/strict'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { DatabaseSync } from 'node:sqlite'
 import { createRequire } from 'node:module'
@@ -10,20 +10,24 @@ import { delimiter, join } from 'node:path'
 const require = createRequire(import.meta.url)
 let pw; try { pw = require('playwright') } catch { pw = createRequire('/opt/node22/lib/node_modules/')('playwright') }
 const here = import.meta.dirname, dir = mkdtempSync(join(tmpdir(), 'nexus-e2e-')), shots = process.env.SHOTS; if (shots) mkdirSync(shots, { recursive: true })
-copyFileSync(join(here, 'fake-claude.mjs'), join(dir, 'claude'))
+// On Windows the stand-in is laid out like an npm install, which is how NEXUS finds the real one.
+if (process.platform === 'win32') { const pkg = join(dir, 'node_modules/@anthropic-ai/claude-code'); mkdirSync(pkg, { recursive: true }); copyFileSync(join(here, 'fake-claude.mjs'), join(pkg, 'cli.js')); writeFileSync(join(pkg, 'package.json'), '{"type":"module"}'); writeFileSync(join(dir, 'claude.cmd'), '') }
+else copyFileSync(join(here, 'fake-claude.mjs'), join(dir, 'claude'))
 const server = createServer((q, r) => q.url === '/api/tags' ? r.end('{"models":[{"name":"llama3.2:3b","size":2000000000}]}') : q.url === '/api/version' ? r.end('{"version":"0.9.0"}') : r.end('{"message":{"content":"Bonjour from the local model."}}\n{"done":true}\n'))
 await new Promise(r => server.listen(0, '127.0.0.1', r))
-const env = { ...process.env, PATH: dir + delimiter + process.env.PATH, FAKE_DELAY: '15', FAKE_LOG: join(dir, 'log'), LANG: 'en_US.UTF-8' }; delete env.ELECTRON_RUN_AS_NODE
-const launch = () => pw._electron.launch({ executablePath: require('electron'), args: [join(here, '..'), '--no-sandbox', ...(process.env.SCALE ? [`--force-device-scale-factor=${process.env.SCALE}`] : []), '--lang=en-US', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', `--user-data-dir=${join(dir, 'data')}`], env })
+const env = { ...process.env, PATH: dir + delimiter + process.env.PATH, FAKE_DELAY: '15', FAKE_LOG: join(dir, 'log'), LANG: 'en_US.UTF-8' }; delete env.ELECTRON_RUN_AS_NODE; if (process.platform === 'win32') for (const k of Object.keys(env)) if (k !== 'PATH' && k.toUpperCase() === 'PATH') delete env[k]
+const launch = () => pw._electron.launch({ executablePath: require('electron'), args: [join(here, '..'), '--no-sandbox', ...(process.env.SCALE ? [`--force-device-scale-factor=${process.env.SCALE}`] : []), '--lang=en-US', ...(process.platform === 'win32' ? [] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']), `--user-data-dir=${join(dir, 'data')}`], env })
 let app = await launch(), p = await app.firstWindow(); const errors = []
 const watch = () => { p.setDefaultTimeout(process.env.CI ? 45000 : 8000); p.on('pageerror', e => errors.push(e.message)); p.on('console', m => { if (m.type() === 'error') errors.push(m.text()) }) }; watch()
 const shot = async n => { if (shots) await p.screenshot({ path: join(shots, `${n}.png`) }) }
-const go = n => p.getByRole('navigation').getByRole('button', { name: n, exact: true }).click()
-const step = async (name, f) => { try { await f(); console.log('ok  ', name) } catch (e) { await shot('failure'); console.error('FAIL', name); throw e } }
+const go = async n => { await p.getByRole('button', { name: /^Menu (and settings|et réglages)$/ }).click(); await p.getByRole('navigation').getByRole('button', { name: n, exact: true }).click(); await p.getByRole('navigation').waitFor({ state: 'detached' }) }
+const pick = async (list, name) => { await p.getByRole('combobox', { name: list, exact: true }).click(); await p.getByRole('option', { name }).click() }
+const step = async (name, f) => { try { await f(); console.log('ok  ', name) } catch (e) { await shot('failure').catch(() => {}); console.error('FAIL', name); throw e } }
 const box = () => p.getByRole('textbox', { name: 'Write a message' })
 try {
   await step('opens on an empty workspace, both AIs found', async () => {
     await p.getByText('What are we working on?').waitFor(); await p.evaluate(u => window.nexus.saveSettings({ ollamaUrl: u }), `http://127.0.0.1:${server.address().port}`)
+    const claude = (await p.evaluate(() => window.nexus.status())).find(s => s.id === 'claude-code'); assert.match(claude.version ?? '', /9\.9\.9/, 'the stand-in must answer, never the real Claude Code')
     await p.reload(); await go('Integrations'); await p.getByText('Connected').nth(1).waitFor(); await shot('integrations'); await go('Workspace'); await p.waitForTimeout(1500); await shot('empty')
   })
   await step('Prompt OP rewrites, shows the original and gives it back', async () => {
@@ -38,10 +42,10 @@ try {
     assert.equal(await p.locator('article').count(), 1); await p.locator('pre code').getByText('newest').first().waitFor(); await p.getByText('42 %').waitFor(); await shot('answer')
   })
   await step('answers again in place, with a chosen model', async () => {
-    await p.getByRole('combobox', { name: 'Model' }).selectOption({ label: 'llama3.2:3b' }); await p.getByRole('button', { name: 'Answer again' }).click(); await p.getByText('Bonjour from the local model.').waitFor(); assert.equal(await p.locator('article').count(), 1)
+    await pick('Model', /^llama3.2:3b/); await p.getByRole('button', { name: 'Answer again' }).click(); await p.getByText('Bonjour from the local model.').waitFor(); assert.equal(await p.locator('article').count(), 1)
   })
   await step('explains a failure and keeps the question', async () => {
-    await p.getByRole('combobox', { name: 'Model' }).selectOption({ label: 'Claude Opus' }); await box().fill('FAIL now'); await box().press('Enter'); await p.getByText('Claude Code is signed out').waitFor(); await p.getByText('FAIL now').waitFor()
+    await pick('Model', /^Claude Opus/); await box().fill('FAIL now'); await box().press('Enter'); await p.getByText('Claude Code is signed out').waitFor(); await p.getByText('FAIL now').waitFor()
   })
   await step('stops an answer and keeps its beginning', async () => {
     await box().fill('SLOW please'); await box().press('Enter'); await p.getByText('first part').waitFor(); await p.getByRole('button', { name: 'Stop' }).click(); await p.getByText('Stopped', { exact: true }).waitFor()
@@ -63,7 +67,7 @@ try {
     await side().locator('label', { hasText: 'plugin:emerald:coffre' }).click(); await p.waitForTimeout(200); assert.deepEqual((await p.evaluate(() => window.nexus.settings())).claude.allowed, ['plugin:emerald:coffre']); await shot('panel')
     await app.evaluate(({ shell }) => { shell.openPath = async f => { globalThis.opened = f; return '' } }); await side().getByRole('button', { name: 'Open site.html' }).click(); await p.waitForTimeout(200); assert.equal(await app.evaluate(() => globalThis.opened), join(work, 'site.html'))
     await assert.rejects(p.evaluate(() => window.nexus.openFile('../x', 0)))
-    await side().getByRole('button', { name: 'Hide the right panel' }).click(); assert.equal(await side().count(), 0); await p.getByRole('button', { name: 'Show the right panel' }).click(); await side().waitFor()
+    await side().getByRole('button', { name: 'Hide the right panel' }).click(); await side().waitFor({ state: 'detached' }); await p.getByRole('button', { name: 'Show the right panel' }).click(); await side().waitFor()
   })
   await step('stays readable on a wallpaper', async () => {
     const wall = await p.evaluate(() => { const c = document.createElement('canvas'); c.width = 1600; c.height = 900; const g = c.getContext('2d'); for (let i = 0; i < 400; i++) { g.fillStyle = `hsl(${i * 37 % 360} 80% ${45 + i % 5 * 11}%)`; g.fillRect(i * 131 % 1600, i * 71 % 900, 190, 120) } return c.toDataURL('image/webp') })
@@ -76,7 +80,7 @@ try {
   })
   await step('blocks a model everywhere', async () => {
     await go('Settings'); await p.getByRole('tab', { name: 'Models and router' }).click(); await p.waitForTimeout(200); await shot('models'); await p.getByRole('row', { name: /Claude Opus/ }).locator('label').click(); await go('Workspace')
-    assert.ok(!(await p.getByRole('combobox', { name: 'Model' }).innerText()).includes('Opus'))
+    await p.getByRole('combobox', { name: 'Model', exact: true }).click(); await p.getByRole('option', { name: /Sonnet/ }).waitFor(); assert.equal(await p.getByRole('option', { name: /Opus/ }).count(), 0); await p.keyboard.press('Escape')
   })
   await step('changes and saves a theme', async () => {
     await go('Settings'); await p.getByRole('tab', { name: 'Studio' }).click(); await shot('studio'); await p.getByRole('button', { name: 'Daylight', exact: true }).click(); await p.waitForTimeout(300); await shot('studio-light')
@@ -102,11 +106,11 @@ try {
   })
   await step('remembers everything after a restart', async () => {
     await app.close(); const db = new DatabaseSync(join(dir, 'data', 'nexus.db')); db.exec(`update settings set value = '"0.2.1"' where key = 'seenVersion'`); db.close()
-    app = await launch(); p = await app.firstWindow(); watch(); await p.getByRole('dialog').getByText('What is new in 0.3.0').waitFor(); await p.waitForTimeout(400); await shot('news'); await p.getByRole('button', { name: 'Got it' }).click(); await p.reload(); await p.waitForTimeout(700); assert.equal(await p.getByRole('dialog').count(), 0); await p.getByText('What are we working on?').waitFor(); await p.getByRole('button', { name: /^Write a TypeScript/ }).waitFor()
+    app = await launch(); p = await app.firstWindow(); watch(); await p.getByRole('dialog').getByText('What is new in 0.4.0').waitFor(); await p.waitForTimeout(400); await shot('news'); await p.getByRole('button', { name: 'Got it' }).click(); await p.reload(); await p.waitForTimeout(700); assert.equal(await p.getByRole('dialog').count(), 0); await p.getByText('What are we working on?').waitFor(); await p.getByRole('button', { name: /^Write a TypeScript/ }).waitFor()
     assert.equal(await p.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(242, 242, 242)'); await go('Settings'); await p.getByRole('tab', { name: 'Studio' }).click(); await p.getByRole('button', { name: 'Nexus', exact: true }).click(); await p.getByRole('tab', { name: 'General' }).click(); await p.getByRole('radio', { name: 'Français' }).click(); await p.getByText('Réglages').first().waitFor()
   })
   await step('fits a small window', async () => {
-    await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.unmaximize(); w.setSize(480, 760) }); await p.getByRole('navigation').getByRole('button').first().click(); await p.waitForTimeout(700); await shot('small'); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.unmaximize(); w.setSize(480, 760) }); await go('Espace de travail'); await p.waitForTimeout(700); await shot('small'); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   })
   assert.deepEqual(errors, []); assert.ok(!readFileSync(join(dir, 'log'), 'utf8').includes('"Bash'))
   console.log('all good')

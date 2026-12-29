@@ -33,7 +33,7 @@ export interface Settings {
   claudePath: string | null
   /** Claude plan shown next to the name. `auto` shows what Claude Code reports. */
   plan: 'auto' | 'none' | 'Free' | 'Pro' | 'Max' | 'Ultra'
-  buddy: { enabled: boolean; /** Minecraft account the skin came from. */ player: string; /** PNG as a data URL, null for the NEXUS suit. */ skin: string | null; height: number; sleepAfter: number }
+  buddy: { enabled: boolean; /** Minecraft account the skin came from. */ player: string; /** PNG as a data URL, null for the NEXUS suit. */ skin: string | null; height: number; sleepAfter: number; /** Says a line now and then. */ talks: boolean }
   checkUpdates: boolean
   /** What Claude Code may bring from the person's own set-up. A connector works only once it is allowed by name. */
   claude: { skills: boolean; connectors: boolean; allowed: string[] }
