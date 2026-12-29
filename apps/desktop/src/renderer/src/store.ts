@@ -1,0 +1,58 @@
+import { create } from 'zustand'
+import type { Attachment, Conversation, Message, PlanUsage, Project, ProviderStatus, RemoteApi, Settings } from '../../shared/api.ts'
+import type { Model } from '@nexus/core'
+
+declare global { interface Window { nexus: RemoteApi } }
+export const api = window.nexus
+export type View = 'workspace' | 'agents' | 'brain' | 'emerald' | 'projects' | 'skills' | 'integrations' | 'settings'
+export interface Draft { text: string; attachments: Attachment[]; original: string | null }
+const EMPTY: Draft = { text: '', attachments: [], original: null }
+
+interface State {
+  ready: boolean; view: View; settings: Settings; models: Model[]; status: ProviderStatus[] | null; usage: PlanUsage[]
+  conversations: Conversation[]; projects: Project[]; active: string | null; projectId: string | null; messages: Message[]
+  /** One unsent message per conversation; '' is the new one. */
+  drafts: Record<string, Draft>; pickedModel: string | null; notice: string | null
+}
+export const useNexus = create<State>(() => ({ ready: false, view: 'workspace', settings: null as unknown as Settings, models: [], status: null, usage: [], conversations: [], projects: [], active: null, projectId: null, messages: [], drafts: {}, pickedModel: null, notice: null }))
+const { setState: set, getState: get } = useNexus
+
+export const fail = (e: unknown) => set({ notice: (e as Error).message })
+export const attempt = async <T>(p: Promise<T>): Promise<T | undefined> => { try { return await p } catch (e) { fail(e); return undefined } }
+export const useDraft = () => useNexus(s => s.drafts[s.active ?? ''] ?? EMPTY)
+export const setDraft = (d: Partial<Draft>, id = get().active ?? '') => set(s => ({ drafts: { ...s.drafts, [id]: { ...EMPTY, ...s.drafts[id], ...d } } }))
+
+export async function refreshAIs() { set({ status: null }); const [status, models] = await Promise.all([api.status(), api.models()]); set({ status, models }) }
+export async function save(patch: Partial<Omit<Settings, 'claudePath'>>) {
+  const before = get().settings; set({ settings: { ...before, ...patch } }) // the change shows at once
+  try { await api.saveSettings(patch) } catch (e) { set({ settings: before }); fail(e); return }
+  if (patch.integrations || patch.ollamaUrl) void refreshAIs(); else if (patch.modelEdits) set({ models: await api.models() })
+}
+export async function load() {
+  const [settings, conversations, projects] = await Promise.all([api.settings(), api.conversations(), api.projects()])
+  set({ settings, conversations, projects, ready: true }); void refreshAIs()
+}
+export async function open(id: string | null, projectId: string | null = null) {
+  set({ active: id, view: 'workspace', messages: [], projectId: id ? get().conversations.find(c => c.id === id)?.projectId ?? null : projectId })
+  if (id) { const messages = await api.messages(id); if (get().active === id) set({ messages }) }
+}
+export async function send() {
+  const { active, drafts, projectId, pickedModel } = get(), d = drafts[active ?? ''] ?? EMPTY; if (!d.text.trim() && !d.attachments.length) return
+  setDraft(EMPTY)
+  try {
+    const { conversationId } = await api.send({ conversationId: active, projectId, text: d.text, attachments: d.attachments, model: pickedModel })
+    const conversations = await api.conversations(); set({ conversations }); if (!active && get().active === null) await open(conversationId)
+  } catch (e) { setDraft(d, active ?? ''); fail(e) } // the message is never lost
+}
+
+function chime() {
+  const a = new AudioContext(), g = a.createGain(); g.connect(a.destination); g.gain.setValueAtTime(0, a.currentTime); g.gain.linearRampToValueAtTime(0.06, a.currentTime + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + 0.9)
+  for (const f of [392, 587.3]) { const o = a.createOscillator(); o.frequency.value = f; o.connect(g); o.start(); o.stop(a.currentTime + 0.9) } setTimeout(() => a.close(), 1200)
+}
+api.onEvent(e => {
+  const s = get()
+  if (e.type === 'usage') set({ usage: e.usage })
+  else if (e.type === 'conversation') { set({ conversations: [e.conversation, ...s.conversations.filter(c => c.id !== e.conversation.id)].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt) }); if (s.settings.theme.sounds) chime() }
+  else if (e.type === 'delta') { if (e.conversationId === s.active) set({ messages: s.messages.map(m => m.id === e.messageId ? { ...m, text: m.text + e.text } : m) }) }
+  else if (e.message.conversationId === s.active) set({ messages: s.messages.some(m => m.id === e.message.id) ? s.messages.map(m => m.id === e.message.id ? e.message : m) : [...(e.message.role === 'assistant' ? s.messages.slice(0, s.messages.findLastIndex(m => m.role === 'user') + 1) : s.messages), e.message] }) // a new answer takes the place of the last one
+})

@@ -38,7 +38,7 @@ afterEach(() => { chat.stopAll(); db.close(); server.close() })
 describe('Claude Code', () => {
   it('streams an answer, without tools, personal settings or MCP servers', async () => {
     const { id, reply } = await send('hello', { model: opus })
-    expect(reply).toMatchObject({ status: 'done', model: opus }); expect(reply.text).toContain('from opus')
+    expect(reply).toMatchObject({ status: 'done', model: opus }); expect(reply.text).toContain('newestFile'); expect(calls()[0].args).toContain('opus')
     expect(events.filter(e => e.type === 'delta').map(e => e.type === 'delta' && e.text).join('')).toBe(reply.text)
     const { args } = calls()[0]; expect(args[args.indexOf('--tools') + 1]).toBe(''); expect(args).toContain('--strict-mcp-config'); expect(args[args.indexOf('--setting-sources') + 1]).toBe('')
     expect(events).toContainEqual({ type: 'usage', usage: expect.arrayContaining([expect.objectContaining({ window: 'seven_day', used: 0.42 })]) }); expect(db.conversations()[0]!.id).toBe(id)
@@ -85,6 +85,7 @@ describe('models', () => {
 })
 
 describe('data', () => {
+  it('names a conversation after its first words, not a heading', async () => { const { id } = await send('## Goal\nSort my photos by year', { model: small }); expect(db.conversation(id).title).toBe('Sort my photos by year') })
   it('survives a restart and closes unfinished answers', () => {
     const c = db.addConversation('T', null); db.addMessage({ conversationId: c.id, role: 'assistant', text: 'half', status: 'streaming' }); db.close(); db = new Database(join(dir, 'x.db'))
     expect(db.messages(c.id)[0]).toMatchObject({ text: 'half', status: 'stopped' })

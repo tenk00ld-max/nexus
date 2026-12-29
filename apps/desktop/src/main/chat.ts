@@ -14,6 +14,9 @@ export function checkAttachments(list: Attachment[]) {
   }
 }
 
+/** First words of the message, without the headings Prompt OP may have added. */
+const titleOf = (text: string) => (text.replace(/^#{1,6} .*$/gm, '').trim() || text).replace(/\s+/g, ' ').replace(/^(.{50}\S*)[\s\S]*$/, '$1').slice(0, 80)
+
 export class Chat {
   private running = new Map<string, AbortController>()
   constructor(private db: Database, private providers: Provider[], private settings: () => Settings, private emit: (e: ChatEvent) => void) {}
@@ -29,7 +32,7 @@ export class Chat {
     const text = r.text.trim(); checkAttachments(r.attachments); if (!text && !r.attachments.length) throw new Error('empty')
     if (r.conversationId && this.running.has(r.conversationId)) throw new Error('busy')
     const chosen = await this.preview(text, r.model, r.attachments.some(a => a.kind === 'image')); if (!chosen) throw new Error('no-model')
-    const c = r.conversationId ? this.db.conversation(r.conversationId) : this.db.addConversation((text || r.attachments[0]!.name).replace(/\s+/g, ' ').slice(0, 60), r.projectId)
+    const c = r.conversationId ? this.db.conversation(r.conversationId) : this.db.addConversation(titleOf(text) || r.attachments[0]?.name || 'NEXUS', r.projectId)
     const asked = this.db.addMessage({ conversationId: c.id, role: 'user', text, attachments: r.attachments, status: 'done' })
     this.emit({ type: 'message', message: asked }); void this.answer(c.id, asked, chosen)
     return { conversationId: c.id }
