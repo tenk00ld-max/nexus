@@ -37,13 +37,20 @@ function showPrompt() {
 }
 choice($('op-mode'), MODES, mode, m => { mode = m; showPrompt() }); input.oninput = showPrompt; showPrompt()
 
-// Download. Stays on "Coming soon" unless GitHub returns a real installer.
+// Download. Always the latest release, read from GitHub at each visit. "Coming soon" until one is published.
+const set = (id: string, t: string) => { $(id).textContent = t }, link = $<HTMLAnchorElement>('rel-link')
 latestRelease(SITE.repository).then(r => {
   if (!r) return
-  const set = (id: string, t: string) => { $(id).textContent = t }
-  set('rel-title', `NEXUS ${r.version}`); set('rel-text', 'The latest release, straight from GitHub.'); set('rel-version', r.version); set('rel-size', `${(r.size / 1e6).toFixed(0)} MB`); set('rel-date', new Date(r.date).toLocaleDateString('en', { dateStyle: 'long' }))
-  const a = $<HTMLAnchorElement>('rel-link'); a.href = r.link; a.hidden = false
+  const version = r.version.replace(/^v/, '')
+  set('rel-title', `NEXUS ${version}`); set('rel-text', 'The latest version, straight from GitHub.'); set('rel-version', version); set('rel-size', `${(r.size / 1e6).toFixed(0)} MB`); set('rel-date', new Date(r.date).toLocaleDateString('en', { dateStyle: 'long' }))
+  link.href = r.link; link.hidden = false; $('rel-steps').hidden = false
+  // On a PC with Windows the other buttons start the download at once. Elsewhere they lead to this section.
+  if (/Windows/.test(navigator.userAgent)) document.querySelectorAll<HTMLAnchorElement>('[data-get]').forEach(a => { a.href = r.link; a.title = `NEXUS ${version} for Windows` })
   if (r.notes) { const n = $('rel-notes'); n.hidden = false; n.querySelector('pre')!.textContent = r.notes }
-}, () => {})
+}, () => {
+  // GitHub limits how often one address may ask. Its own page always works.
+  set('rel-title', 'Get it on GitHub'); set('rel-text', 'The latest version could not be read from here. The GitHub page of the project lists every version.'); for (const id of ['rel-version', 'rel-size', 'rel-date']) set(id, 'See GitHub')
+  link.href = `https://github.com/${SITE.repository}/releases`; link.textContent = 'Open GitHub'; link.hidden = false
+})
 
 startBuddy(space)

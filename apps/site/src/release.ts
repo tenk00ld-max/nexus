@@ -10,5 +10,6 @@ export function readRelease(data: unknown, repository: string): Release | null {
 export async function latestRelease(repository: string): Promise<Release | null> {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository)) return null
   const r = await fetch(`https://api.github.com/repos/${repository}/releases/latest`, { headers: { accept: 'application/vnd.github+json' } })
+  if (!r.ok && r.status !== 404) throw new Error(`GitHub answered ${r.status}`) // 404 only means that nothing is published
   return r.ok ? readRelease(await r.json(), repository) : null
 }
