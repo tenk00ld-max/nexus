@@ -8,6 +8,8 @@ export interface BlackHoleOptions {
   tilt?: number
   roll?: number
   stars?: number
+  /** Extra light for a moment, 0 to 2. */
+  flare?: number
   accent?: string
   glow?: string
   /** False draws one still frame. */
@@ -17,14 +19,14 @@ export interface BlackHoleOptions {
   /** The view leans slightly towards the pointer. */
   pointer?: boolean
 }
-export interface BlackHole { set(o: BlackHoleOptions): void; destroy(): void; /** False when WebGL is missing. */ ok: boolean }
+export interface BlackHole { set(o: BlackHoleOptions): void; /** Cheap change for every frame: position, size, light. */ move(o: Pick<BlackHoleOptions, 'center' | 'zoom' | 'tilt' | 'roll' | 'flare'>): void; destroy(): void; /** False when WebGL is missing. */ ok: boolean }
 
 const rgb = (h: string) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255) as [number, number, number]
 
 export function mountBlackHole(canvas: HTMLCanvasElement, options: BlackHoleOptions = {}): BlackHole {
   let o = options
   const gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: 'low-power' })
-  const none = { ok: false, set() {}, destroy() {} }
+  const none = { ok: false, set() {}, move() {}, destroy() {} }
   if (!gl) return none
   const compile = (type: number, src: string) => { const s = gl.createShader(type)!; gl.shaderSource(s, src); gl.compileShader(s); return s }
   let u: Record<string, WebGLUniformLocation | null> = {}
@@ -33,7 +35,7 @@ export function mountBlackHole(canvas: HTMLCanvasElement, options: BlackHoleOpti
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return false
     gl.useProgram(prog); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
     const p = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(p); gl.vertexAttribPointer(p, 2, gl.FLOAT, false, 0, 0)
-    u = Object.fromEntries(['size', 'center', 'tilt', 'time', 'zoom', 'stars', 'roll', 'accent', 'glow', 'hot'].map(n => [n, gl.getUniformLocation(prog, n)]))
+    u = Object.fromEntries(['size', 'center', 'tilt', 'time', 'zoom', 'stars', 'roll', 'flare', 'accent', 'glow', 'hot'].map(n => [n, gl.getUniformLocation(prog, n)]))
     return true
   }
   if (!setup()) return none
@@ -50,7 +52,7 @@ export function mountBlackHole(canvas: HTMLCanvasElement, options: BlackHoleOpti
     gl.viewport(0, 0, canvas.width, canvas.height)
     gl.uniform2f(u.size!, canvas.width, canvas.height); gl.uniform2f(u.center!, ...(o.center ?? [0.5, 0.5]))
     gl.uniform2f(u.tilt!, (o.tilt ?? 0.13) + lean[1] * 0.05, lean[0] * 0.12); gl.uniform1f(u.time!, clock)
-    gl.uniform1f(u.zoom!, o.zoom ?? 1); gl.uniform1f(u.stars!, o.stars ?? 0); gl.uniform1f(u.roll!, o.roll ?? -0.16)
+    gl.uniform1f(u.zoom!, o.zoom ?? 1); gl.uniform1f(u.stars!, o.stars ?? 0); gl.uniform1f(u.roll!, o.roll ?? -0.16); gl.uniform1f(u.flare!, o.flare ?? 0)
     gl.uniform3f(u.accent!, ...rgb(o.accent ?? '#FF7628')); gl.uniform3f(u.glow!, ...rgb(o.glow ?? '#FF963D')); gl.uniform3f(u.hot!, 1, 0.93, 0.84)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
@@ -76,6 +78,7 @@ export function mountBlackHole(canvas: HTMLCanvasElement, options: BlackHoleOpti
   return {
     ok: true,
     set(n) { o = { ...o, ...n }; resize(); update() },
+    move(n) { o = { ...o, ...n }; if (!moving()) draw() },
     destroy() {
       cancelAnimationFrame(frame); sizes.disconnect(); seen.disconnect(); removeEventListener('pointermove', point)
       document.removeEventListener('visibilitychange', update); calm.removeEventListener('change', update)

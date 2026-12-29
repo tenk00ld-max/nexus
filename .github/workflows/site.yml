@@ -11,7 +11,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci && npm run site:build
-        env: { VITE_GITHUB_REPOSITORY: '${{ github.repository }}' }
+        env: { VITE_GITHUB_REPOSITORY: '${{ github.repository }}', VITE_ON_PAGES: '1' }
       - uses: actions/upload-pages-artifact@v3
         with: { path: apps/site/dist }
       - uses: actions/deploy-pages@v4

@@ -1,1 +1,1 @@
-{"name":"@nexus/site","version":"0.1.0","private":true,"type":"module","scripts":{"dev":"vite","build":"vite build"},"devDependencies":{"@fontsource-variable/mona-sans":"^6.0.1"}}
+{"name":"@nexus/site","version":"0.1.0","private":true,"type":"module","scripts":{"dev":"vite","build":"vite build"},"devDependencies":{"@fontsource-variable/mona-sans":"^6.0.1"},"dependencies":{"@nexus/buddy":"^0.1.0"}}

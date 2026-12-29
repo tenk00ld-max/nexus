@@ -13,6 +13,8 @@ export interface BuddyOptions {
   height?: number
   /** Best place first. Read often, so the buddy follows when the page moves. */
   perches?: () => Perch[]
+  /** False: the bottom of the window is only for landing, not for strolling. */
+  floor?: boolean
   accent?: string; label?: string; calm?: boolean
   /** Seconds without news before it falls asleep. */
   sleepAfter?: number
@@ -90,7 +92,9 @@ export function mountBuddy(options: BuddyOptions = {}): Buddy | null {
   const decide = () => {
     if (awake > (o.sleepAfter ?? 75)) { start('sleep'); plan = 1e9; return }
     const all = perches(), best = all[0]!, r = Math.random()
-    if (home && best.y !== home.y && r < 0.45) return jumpTo(r < 0.3 ? best : all[Math.floor(Math.random() * all.length)]!)
+    if (o.floor === false && all.length > 1) all.pop()
+    if (home && best.y !== home.y && !all.some(p => p.y === home!.y)) return jumpTo(best)
+    if (all.length > 1 && r < 0.45) return jumpTo(all[Math.floor(Math.random() * all.length)]!)
     if (r < 0.62) { goal = home ? rand(home.left, home.right) : x; plan = 12; laps = Math.random() < 0.25 ? 1 : 0; return }
     const next: [Act, number][] = [['idle', rand(2, 4)], ['sit', rand(5, 9)], ['wave', 2.2], ['stretch', 2.4], ['dance', 4], ['idle', 2]]
     const [a, d] = next[Math.floor(Math.random() * next.length)]!; start(a); plan = d

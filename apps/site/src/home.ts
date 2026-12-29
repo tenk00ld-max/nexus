@@ -1,15 +1,12 @@
-import { mountBlackHole } from '@nexus/blackhole'
 import { CLAUDE_MODELS, modelFromOllama, MODES, optimize, PRIORITIES, route, type Mode, type Priority, type ReasonId } from '@nexus/core'
 import './page.ts'
+import { startBuddy } from './companion.ts'
+import { startSpace } from './space.ts'
 import { SITE } from './config.ts'
 import { latestRelease } from './release.ts'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
-const wide = matchMedia('(min-width: 860px)')
-const view = () => wide.matches ? { center: [0.66, 0.6] as [number, number], zoom: 1.02 } : { center: [0.56, 0.71] as [number, number], zoom: 0.92 }
-const hole = mountBlackHole($<HTMLCanvasElement>('hole'), { ...view(), stars: 0.8, pointer: true, maxPixels: 1_100_000 })
-if (!hole.ok) document.body.classList.add('no-webgl')
-wide.addEventListener('change', () => hole.set(view()))
+const space = startSpace()
 
 function choice<T extends string>(box: HTMLElement, options: readonly T[], start: T, pick: (v: T) => void) {
   const all = options.map(o => { const b = document.createElement('button'); b.type = 'button'; b.textContent = o[0]!.toUpperCase() + o.slice(1); b.setAttribute('aria-pressed', String(o === start)); b.onclick = () => { all.forEach(x => x.setAttribute('aria-pressed', String(x === b))); pick(o) }; return b })
@@ -48,3 +45,5 @@ latestRelease(SITE.repository).then(r => {
   const a = $<HTMLAnchorElement>('rel-link'); a.href = r.link; a.hidden = false
   if (r.notes) { const n = $('rel-notes'); n.hidden = false; n.querySelector('pre')!.textContent = r.notes }
 }, () => {})
+
+startBuddy(space)

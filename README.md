@@ -17,6 +17,7 @@ Needs Node 22 or later.
 ## Where things are
 - `packages/core`: Prompt OP, router, personalities, themes. No network, no files.
 - `packages/blackhole`: the black hole and the mark.
+- `packages/buddy`: the Minecraft character. `pose.ts` holds the animations, `skin.ts` reads skins.
 - `apps/desktop`: the app. `main` holds data and AIs, `preload` is the only door, `renderer` is the window.
 - `apps/site`: the site. Its demos run `packages/core`.
 - `docs/superpowers`: design and plan.
@@ -29,8 +30,8 @@ To add an AI, write a `Provider` (`apps/desktop/src/main/provider.ts`) and list 
 - A blocked model is refused by the engine, not only hidden.
 
 ## Before going public
-0. The installer is made by the "Windows installer" workflow; it could not be finished on Linux.
-1. Fill `apps/site/src/config.ts` (contact, publisher, host).
+0. The installer is made by the "Windows installer" workflow; it could not be finished on Linux. Push a tag such as `v0.2.0`: a draft release opens with the installer and the files the update check needs. Publish it by hand.
+1. Fill `apps/site/src/config.ts` (contact, publisher; the host is filled when the Site workflow builds).
 2. Try the installer on a real Windows PC. It is not signed, so SmartScreen will warn.
 3. Read Anthropic's current terms on starting Claude Code from another app.
 4. Publish a release, then run the Site workflow.

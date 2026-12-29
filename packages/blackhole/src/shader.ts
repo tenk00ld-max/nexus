@@ -12,7 +12,7 @@ precision highp float;
 precision mediump float;
 #endif
 uniform vec2 size, center, tilt;
-uniform float time, zoom, stars, roll;
+uniform float time, zoom, stars, roll, flare;
 uniform vec3 accent, glow, hot;
 const float IN = 2.7, OUT = 9.5;
 
@@ -35,7 +35,7 @@ vec4 disk(vec3 hit, vec3 dir){
   if (r < IN || r > OUT) return vec4(0.);
   float k = (r - IN) / (OUT - IN), n = flow(r, atan(hit.z, hit.x));
   float edge = smoothstep(0., .05, k) * pow(1. - k, 1.6);
-  float light = edge * (.25 + 1.5 * n * n + .35 * smoothstep(.55, .9, n));
+  float light = (1. + flare) * edge * (.25 + 1.5 * n * n + .35 * smoothstep(.55, .9, n));
   vec3 v = normalize(vec3(-hit.z, 0., hit.x));
   float beam = 1. / (1. + .52 / sqrt(r / IN) * dot(v, dir));
   light *= .3 + .7 * pow(beam, 1.9);
@@ -71,7 +71,7 @@ void main(){
   }
   float halo = 0.;
   if (!fell) {
-    halo = .055 * exp(-max(length(uv) - .17, 0.) * 5.5);
+    halo = (.055 + .06 * flare) * exp(-max(length(uv) - .17, 0.) * 5.5);
     col += accent * halo * (1. - alpha);
     col += glow * .5 * exp(-max(near - 1.5, 0.) * 16.) * (1. - alpha);
     if (stars > 0.) {
