@@ -10,6 +10,7 @@ export interface ChatRequest {
   /** Folder the person opened to this conversation. Reading only, unless `write`. */
   folder?: string | null; write?: boolean
   extras?: Settings['claude']
+  effort?: 'low' | 'medium'
   signal: AbortSignal
   onText(delta: string): void
   onUsage?(u: PlanUsage[]): void

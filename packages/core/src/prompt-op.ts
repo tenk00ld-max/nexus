@@ -49,12 +49,16 @@ const DOUBLES_OK = /^(nous|vous|that|had|bye|cha|haha)$/i
 const capital = (s: string) => s.replace(/^(\p{Ll})/u, c => c.toUpperCase())
 const tidy = (s: string) => s.replace(/[ \t]{2,}/g, ' ').replace(/^[\s,;]+/, '').replace(/,\s*,+/g, ',').replace(/ +([,.])/g, '$1').replace(/,\s*([.!?])/g, '$1').trim()
 
+// Chat French, spelled out. Only forms that have a single meaning.
+const CHAT: [RegExp, string][] = ([['jsp', 'je ne sais pas'], ['(?:pk|pq|prq|prkoi)', 'pourquoi'], ['(?:pcq|pck|psk)', 'parce que'], ['(?:qqch|qqc)', 'quelque chose'], ['qqn', 'quelqu’un'], ['(?:bcp|bcq)', 'beaucoup'], ['(?:mtn|mnt)', 'maintenant'], ['tjrs?', 'toujours'], ['(?:vrm|vrmt)', 'vraiment'], ['dsl', 'désolé'], ['jveux', 'je veux'], ['jpeux', 'je peux'], ['chuis', 'je suis'], ['quil', 'qu’il'], ['ducoup', 'du coup'], ['sava', 'ça va'], ['c quoi', 'c’est quoi'], ['c(?= (?:pas|pour|un|une|le|la|trop|bien|juste|mon|ma|moche))', 'c’est'], ['cv', 'ça va']] as const).map(([a, b]) => [words(a, 'giu'), b])
+
 /** Cleans one sentence. Returns '' when nothing but politeness was in it. */
-function clean(unit: string): { text: string; hits: number } {
+function clean(unit: string, fr: boolean): { text: string; hits: number } {
   if (GREETING.test(unit)) return { text: '', hits: 1 }
   let hits = 0, request = false
   const cut = (s: string, re: RegExp, to = '') => s.replace(re, m => { hits++; return m.startsWith(' ') ? ' ' : to })
-  let t = cut(unit, LEADING_GREETING); t = cut(t, POLITE); t = tidy(cut(t, FILLER))
+  let t = unit; if (fr) for (const [re, to] of CHAT) t = t.replace(re, () => { hits++; return to })
+  t = cut(t, LEADING_GREETING); t = cut(t, POLITE); t = tidy(cut(t, FILLER))
   for (const re of REQUEST) if (re.test(t)) { t = t.replace(re, ''); hits++; request = true; break }
   t = t.replace(WISH, (m, v: string) => { const to = SUBJUNCTIVE[v.toLowerCase()]; if (!to) return m; hits++; return to })
   t = t.replace(DOUBLED, (m, w: string) => { if (DOUBLES_OK.test(w)) return m; hits++; return w })
@@ -157,7 +161,7 @@ export function optimize(input: string, { mode, engine }: { mode: Mode; engine: 
     const lines = out.split('\n').flatMap(line => {
       if (!line.trim()) return ['']
       if (/^#{1,6} /.test(line)) { seen = new Set(); return [line] }
-      const [, lead = '', body = ''] = /^(\s*(?:[-*•] |\d+[.)] )?)(.*)$/.exec(line)!, c = clean(body); counts.filler += c.hits
+      const [, lead = '', body = ''] = /^(\s*(?:[-*•] |\d+[.)] )?)(.*)$/.exec(line)!, c = clean(body, language === 'fr'); counts.filler += c.hits
       if (!c.text) return []
       const k = keyOf(c.text); if (k && !isBlock(c.text)) { if (seen.has(k)) { counts.duplicate++; return [] } seen.add(k) }
       return [lead + c.text]
@@ -168,7 +172,7 @@ export function optimize(input: string, { mode, engine }: { mode: Mode; engine: 
   const seen = new Set<string>(), units: string[] = [], blocks: string[] = []
   for (const s of sentences(out)) {
     if (isBlock(s)) { blocks.push(s); continue }
-    const c = clean(s); counts.filler += c.hits; if (!c.text) continue
+    const c = clean(s, language === 'fr'); counts.filler += c.hits; if (!c.text) continue
     const k = keyOf(c.text); if (k) { if (seen.has(k)) { counts.duplicate++; continue } seen.add(k) }
     units.push(c.text)
   }
@@ -187,7 +191,7 @@ export function optimize(input: string, { mode, engine }: { mode: Mode; engine: 
     counts.sections = used.length
     body = used.map(s => {
       const list = s === 'constraints' ? [...groups[s], ...extra] : groups[s]
-      return `## ${TITLES[language][s]}\n${s === 'constraints' || (list.length > 2 && s !== 'goal') ? list.map(x => `- ${x}`).join('\n') : list.join(' ')}`
+      return `## ${TITLES[language][s]}\n${s === 'goal' && list.length > 3 ? list.map((x, i) => `${i + 1}. ${x}`).join('\n') : s === 'constraints' || (list.length > 2 && s !== 'goal') ? list.map(x => `- ${x}`).join('\n') : list.join(' ')}`
     }).join('\n\n')
   }
   return done(restore([body, ...blocks].filter(Boolean).join('\n\n')), amb)

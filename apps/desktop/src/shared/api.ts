@@ -1,4 +1,4 @@
-import type { Engine, Mode, Model, Personality, Priority, ProviderId, Route, Theme } from '@nexus/core'
+import type { Asks, Concise, Engine, Mode, Model, Personality, Priority, ProviderId, Route, Theme } from '@nexus/core'
 
 export interface Attachment { name: string; kind: 'text' | 'image'; mime: string; /** Text, or base64 for a picture. */ data: string }
 export interface Message {
@@ -13,6 +13,8 @@ export interface Trace {
   connectors: { name: string; state: string; used: boolean }[]
   /** Files it wrote or received. */
   files: string[]
+  /** Tokens the answer took: new ones read, ones read again from the cache (ten times cheaper or more), written. */
+  spent?: { read: number; cached: number; written: number }
 }
 /** A subject the person sorts conversations under. */
 export interface Category { id: string; name: string; color: string }
@@ -29,7 +31,7 @@ export interface Settings {
   personalityId: string
   router: { enabled: boolean; priority: Priority; blocked: string[]; fallback: string | null }
   modelEdits: Record<string, Partial<Pick<Model, 'quality' | 'speed' | 'cost'>>>
-  promptOp: { mode: Mode; engine: Engine | 'ollama'; localModel: string | null }
+  promptOp: { mode: Mode; engine: Engine | 'ollama' | 'claude'; localModel: string | null }
   integrations: Record<ProviderId, boolean>
   ollamaUrl: string
   claudePath: string | null
@@ -37,6 +39,10 @@ export interface Settings {
   plan: 'auto' | 'none' | 'Free' | 'Pro' | 'Max' | 'Ultra'
   buddy: { enabled: boolean; /** Minecraft account the skin came from. */ player: string; /** PNG as a data URL, null for the NEXUS suit. */ skin: string | null; height: number; sleepAfter: number; /** Says a line now and then. */ talks: boolean }
   checkUpdates: boolean
+  /** Shorter answers that keep everything useful. */
+  concise: Concise
+  /** Whether Claude asks for what it is missing before it works. */
+  asks: Asks
   /** What Claude Code may bring from the person's own set-up. A connector works only once it is allowed by name. */
   claude: { skills: boolean; connectors: boolean; allowed: string[] }
 }
@@ -54,6 +60,8 @@ export type ChatEvent =
   | { type: 'conversation'; conversation: Conversation }
   | { type: 'trace'; conversationId: string; messageId: string; trace: Trace }
   | { type: 'usage'; usage: PlanUsage[] }
+  /** The list changed as a whole: earlier Claude Code conversations were brought in. */
+  | { type: 'conversations' }
   | { type: 'update'; update: UpdateState }
 
 export interface SendRequest { conversationId: string | null; projectId: string | null; text: string; attachments: Attachment[]; model: string | null }
@@ -62,6 +70,8 @@ export interface NexusApi {
   settings(): Settings
   saveSettings(patch: Partial<Omit<Settings, 'claudePath'>>): Settings
   pickClaude(): Promise<Settings>
+  /** Opens an interactive terminal for the person's own Claude Code sign-in. */
+  connectClaude(): Promise<void>
   forgetClaude(): Settings
   status(): Promise<ProviderStatus[]>
   models(): Promise<Model[]>
@@ -82,6 +92,10 @@ export interface NexusApi {
   routes(): RouteRecord[]
   clearRoutes(): void
   optimizeLocally(text: string, mode: Mode): Promise<string>
+  /** Prompt OP by the lightest Claude, which reads the last messages to know what is meant. */
+  optimizeWithClaude(text: string, mode: Mode, conversationId: string | null, projectId: string | null): Promise<string>
+  /** Opens Crystal SMP: its site when it answers on this PC, otherwise its Discord. */
+  openCrystal(): Promise<void>
   projects(): Project[]
   saveProject(p: { id?: string; name: string; notes: string; canRead: boolean; canWrite: boolean }): Project
   pickProjectFolder(id: string): Promise<Project>
@@ -105,6 +119,6 @@ export interface NexusApi {
   installUpdate(): Promise<void>
   about(): { version: string; dataFolder: string }
 }
-export const METHODS: (keyof NexusApi)[] = ['settings', 'saveSettings', 'pickClaude', 'forgetClaude', 'status', 'models', 'conversations', 'categories', 'saveCategory', 'deleteCategory', 'pickWorkFolder', 'searchConversations', 'messages', 'editConversation', 'deleteConversation', 'send', 'retry', 'stop', 'previewRoute', 'routes', 'clearRoutes', 'optimizeLocally', 'projects', 'saveProject', 'pickProjectFolder', 'forgetProjectFolder', 'deleteProject', 'exportTheme', 'importTheme', 'exportData', 'eraseData', 'fileData', 'openFile', 'showFile', 'openPage', 'saveText', 'news', 'newsSeen', 'fetchSkin', 'updateState', 'checkForUpdate', 'installUpdate', 'about']
+export const METHODS: (keyof NexusApi)[] = ['settings', 'saveSettings', 'pickClaude', 'connectClaude', 'forgetClaude', 'status', 'models', 'conversations', 'categories', 'saveCategory', 'deleteCategory', 'pickWorkFolder', 'searchConversations', 'messages', 'editConversation', 'deleteConversation', 'send', 'retry', 'stop', 'previewRoute', 'routes', 'clearRoutes', 'optimizeLocally', 'optimizeWithClaude', 'openCrystal', 'projects', 'saveProject', 'pickProjectFolder', 'forgetProjectFolder', 'deleteProject', 'exportTheme', 'importTheme', 'exportData', 'eraseData', 'fileData', 'openFile', 'showFile', 'openPage', 'saveText', 'news', 'newsSeen', 'fetchSkin', 'updateState', 'checkForUpdate', 'installUpdate', 'about']
 /** The same methods seen from the window: every call is asynchronous. */
 export type RemoteApi = { [K in keyof NexusApi]: (...a: Parameters<NexusApi[K]>) => Promise<Awaited<ReturnType<NexusApi[K]>>> } & { onEvent(f: (e: ChatEvent) => void): () => void }

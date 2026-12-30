@@ -15,7 +15,7 @@ if (process.platform === 'win32') { const pkg = join(dir, 'node_modules/@anthrop
 else copyFileSync(join(here, 'fake-claude.mjs'), join(dir, 'claude'))
 const server = createServer((q, r) => q.url === '/api/tags' ? r.end('{"models":[{"name":"llama3.2:3b","size":2000000000}]}') : q.url === '/api/version' ? r.end('{"version":"0.9.0"}') : r.end('{"message":{"content":"Bonjour from the local model."}}\n{"done":true}\n'))
 await new Promise(r => server.listen(0, '127.0.0.1', r))
-const env = { ...process.env, PATH: dir + delimiter + process.env.PATH, FAKE_DELAY: '15', FAKE_LOG: join(dir, 'log'), LANG: 'en_US.UTF-8' }; delete env.ELECTRON_RUN_AS_NODE; if (process.platform === 'win32') for (const k of Object.keys(env)) if (k !== 'PATH' && k.toUpperCase() === 'PATH') delete env[k]
+const env = { ...process.env, PATH: dir + delimiter + process.env.PATH, FAKE_DELAY: '15', CLAUDE_CONFIG_DIR: join(dir, 'claude-home'), FAKE_LOG: join(dir, 'log'), LANG: 'en_US.UTF-8' }; delete env.ELECTRON_RUN_AS_NODE; if (process.platform === 'win32') for (const k of Object.keys(env)) if (k !== 'PATH' && k.toUpperCase() === 'PATH') delete env[k]
 const launch = () => pw._electron.launch({ executablePath: require('electron'), args: [join(here, '..'), '--no-sandbox', ...(process.env.SCALE ? [`--force-device-scale-factor=${process.env.SCALE}`] : []), '--lang=en-US', ...(process.platform === 'win32' ? [] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']), `--user-data-dir=${join(dir, 'data')}`], env })
 let app = await launch(), p = await app.firstWindow(); const errors = []
 const watch = () => { p.setDefaultTimeout(process.env.CI ? 45000 : 8000); p.on('pageerror', e => errors.push(e.message)); p.on('console', m => { if (m.type() === 'error') errors.push(m.text()) }) }; watch()
@@ -31,6 +31,7 @@ try {
     await p.reload(); await go('Integrations'); await p.getByText('Connected').nth(1).waitFor(); await shot('integrations'); await go('Workspace'); await p.waitForTimeout(1500); await shot('empty')
   })
   await step('Prompt OP rewrites, shows the original and gives it back', async () => {
+    await p.evaluate(async () => window.nexus.saveSettings({ promptOp: { ...(await window.nexus.settings()).promptOp, engine: 'templates' } })); await p.reload()
     const src = 'Hello! Could you please write a TypeScript function that finds the newest file in a folder? It must not use any library. It must not use any library. I am building a backup tool. Answer as a list.'
     await box().fill(src); await p.getByRole('button', { name: 'Prompt OP' }).click(); await p.getByText('Prompt improved').waitFor()
     const v = await box().inputValue(); assert.match(v, /## Goal\nWrite a TypeScript function/); assert.equal(v.match(/must not use/g).length, 1); await shot('prompt-op')
@@ -100,13 +101,23 @@ try {
     await p.locator('label', { hasText: 'Show my buddy' }).click(); assert.equal(await p.locator('[data-act]').count(), 0); await p.locator('label', { hasText: 'Show my buddy' }).click(); await p.locator('[data-act]').waitFor({ state: 'attached' })
   })
   await step('names what is not built yet', async () => { await go('Emerald'); await p.getByText('This part is not built yet').waitFor() })
+  await step('commands, colour wheel, questions and search', async () => {
+    await go('Workspace'); await p.getByRole('button', { name: 'New conversation' }).click(); await p.evaluate(async () => window.nexus.saveSettings({ promptOp: { ...(await window.nexus.settings()).promptOp, engine: 'claude' } })); await p.reload()
+    await box().pressSequentially('a button /col'); await p.getByRole('option', { name: /^\/color/ }).waitFor(); await p.keyboard.press('Enter'); await p.getByLabel('Colour code').fill('#a34dff'); await p.getByRole('button', { name: 'Insert #A34DFF' }).click(); assert.equal(await box().inputValue(), 'a button #A34DFF ')
+    await p.getByRole('button', { name: 'Prompt OP' }).click(); await p.waitForFunction(() => /Better: a button #A34DFF/.test(document.querySelector('textarea').value))
+    await box().fill('/concise '); await p.getByRole('option', { name: /^Brief/ }).click(); assert.equal(await p.evaluate(async () => (await window.nexus.settings()).concise), 'on')
+    await box().fill('ASK me'); await p.keyboard.press('Enter'); await p.getByRole('button', { name: 'Wild' }).click(); await shot('questions'); await p.getByRole('button', { name: 'Answer', exact: true }).click(); await p.getByText('→ Wild').waitFor()
+    await p.getByRole('button', { name: 'Star map colours' }).first().waitFor(); await p.getByRole('button', { name: 'Stop', exact: true }).waitFor({ state: 'detached' })
+    await box().fill('/context'); await p.keyboard.press('Enter'); await p.getByText('native /context').waitFor()
+    await p.keyboard.press('Control+k'); await p.keyboard.type('star map'); await p.getByRole('option', { name: /Star map colours/ }).waitFor(); await p.keyboard.press('Escape')
+  })
   await step('the window cannot reach Node or the web', async () => {
     assert.deepEqual(await p.evaluate(() => [typeof require, typeof process]), ['undefined', 'undefined']); await assert.rejects(p.evaluate(() => fetch('https://example.com'))); await assert.rejects(p.evaluate(() => window.nexus.saveSettings({ claudePath: 'x' })))
     errors.length = 0 // the refused request logs an error, as it should
   })
   await step('remembers everything after a restart', async () => {
     await app.close(); const db = new DatabaseSync(join(dir, 'data', 'nexus.db')); db.exec(`update settings set value = '"0.2.1"' where key = 'seenVersion'`); db.close()
-    app = await launch(); p = await app.firstWindow(); watch(); await p.getByRole('dialog').getByText('What is new in 0.6.0').waitFor(); await p.waitForTimeout(400); await shot('news'); await p.getByRole('button', { name: 'Got it' }).click(); await p.reload(); await p.waitForTimeout(700); assert.equal(await p.getByRole('dialog').count(), 0); await p.getByText('What are we working on?').waitFor(); await p.getByRole('button', { name: /^Write a TypeScript/ }).waitFor()
+    app = await launch(); p = await app.firstWindow(); watch(); await p.getByRole('dialog').getByText('What is new in 0.7.0').waitFor(); await p.waitForTimeout(400); await shot('news'); await p.getByRole('button', { name: 'Got it' }).click(); await p.reload(); await p.waitForTimeout(700); assert.equal(await p.getByRole('dialog').count(), 0); await p.getByText('What are we working on?').waitFor(); await p.getByRole('button', { name: /^Write a TypeScript/ }).waitFor()
     assert.equal(await p.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(242, 242, 242)'); await go('Settings'); await p.getByRole('tab', { name: 'Studio' }).click(); await p.getByRole('button', { name: 'Nexus', exact: true }).click(); await p.getByRole('tab', { name: 'General' }).click(); await p.getByRole('radio', { name: 'Français' }).click(); await p.getByText('Réglages').first().waitFor()
   })
   await step('fits a small window', async () => {

@@ -1,10 +1,11 @@
-import { BUILT_IN_THEMES, DEFAULT_PERSONALITY, MODES, NEXUS_THEME, parseTheme, PERSONALITY_OPTIONS, PRIORITIES, type Personality } from '@nexus/core'
+import { ASKS, BUILT_IN_THEMES, CONCISE, DEFAULT_PERSONALITY, MODES, NEXUS_THEME, parseTheme, PERSONALITY_OPTIONS, PRIORITIES, type Personality } from '@nexus/core'
 import type { Settings } from '../shared/api.ts'
 
 export const defaults = (language: 'fr' | 'en'): Settings => ({
   language, theme: NEXUS_THEME, themes: BUILT_IN_THEMES, person: { name: '', photo: null }, personalities: [DEFAULT_PERSONALITY], personalityId: 'default',
-  router: { enabled: true, priority: 'balanced', blocked: [], fallback: null }, modelEdits: {}, promptOp: { mode: 'balanced', engine: 'templates', localModel: null },
+  router: { enabled: true, priority: 'balanced', blocked: [], fallback: null }, modelEdits: {}, promptOp: { mode: 'balanced', engine: 'claude', localModel: null },
   integrations: { 'claude-code': true, ollama: true }, ollamaUrl: 'http://127.0.0.1:11434', claudePath: null, plan: 'auto', checkUpdates: true, claude: { skills: false, connectors: false, allowed: [] },
+  concise: 'off', asks: 'auto',
   buddy: { enabled: true, player: '', skin: null, height: 96, sleepAfter: 90, talks: true }
 })
 const need = (ok: unknown, what: string) => { if (!ok) throw new Error(`invalid:${what}`) }
@@ -29,10 +30,12 @@ export function checkPatch(p: Partial<Settings>): Partial<Settings> {
     case 'personalityId': need(text(p.personalityId, 100), k); out.personalityId = p.personalityId; break
     case 'router': { const r = p.router!; need(typeof r?.enabled === 'boolean' && PRIORITIES.includes(r.priority) && Array.isArray(r.blocked) && r.blocked.every(b => text(b, 200)) && idOrNull(r.fallback), k); out.router = r; break }
     case 'modelEdits': need(p.modelEdits && Object.values(p.modelEdits).every(e => Object.entries(e).every(([f, v]) => ['quality', 'speed', 'cost'].includes(f) && typeof v === 'number' && v >= 0 && v <= 5)), k); out.modelEdits = p.modelEdits; break
-    case 'promptOp': { const o = p.promptOp!; need(MODES.includes(o?.mode) && ['rules', 'templates', 'ollama'].includes(o.engine) && idOrNull(o.localModel), k); out.promptOp = o; break }
+    case 'promptOp': { const o = p.promptOp!; need(MODES.includes(o?.mode) && ['claude', 'rules', 'templates', 'ollama'].includes(o.engine) && idOrNull(o.localModel), k); out.promptOp = o; break }
     case 'integrations': need(typeof p.integrations?.['claude-code'] === 'boolean' && typeof p.integrations.ollama === 'boolean', k); out.integrations = p.integrations; break
     case 'ollamaUrl': need(text(p.ollamaUrl, 200) && URL.canParse(p.ollamaUrl) && /^https?:$/.test(new URL(p.ollamaUrl).protocol), k); out.ollamaUrl = p.ollamaUrl; break
     case 'plan': need(['auto', 'none', 'Free', 'Pro', 'Max', 'Ultra'].includes(p.plan!), k); out.plan = p.plan; break
+    case 'concise': need(CONCISE.includes(p.concise!), k); out.concise = p.concise; break
+    case 'asks': need(ASKS.includes(p.asks!), k); out.asks = p.asks; break
     case 'checkUpdates': need(typeof p.checkUpdates === 'boolean', k); out.checkUpdates = p.checkUpdates; break
     case 'claude': { const c = p.claude!; need(typeof c?.skills === 'boolean' && typeof c.connectors === 'boolean' && Array.isArray(c.allowed) && c.allowed.length <= 200 && c.allowed.every(a => text(a, 200) && /^[^,()]+$/.test(a)), k); out.claude = { skills: c.skills, connectors: c.connectors, allowed: c.allowed }; break }
     case 'buddy': { const b = p.buddy!; need(typeof b?.enabled === 'boolean' && typeof b.talks === 'boolean' && text(b.player, 16) && (b.skin === null || (text(b.skin, 400_000) && /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(b.skin))) && b.height >= 60 && b.height <= 200 && b.sleepAfter >= 15 && b.sleepAfter <= 3600, k); out.buddy = b; break }

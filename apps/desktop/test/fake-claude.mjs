@@ -20,6 +20,10 @@ if (/MAKE|star map/.test(said)) {
   if (tools.includes('Write')) { writeFileSync(join(process.cwd(), 'site.html'), '<h1>Hi</h1>'); use('w', 'Write', { file_path: join(process.cwd(), 'site.html') }); use('x', 'Write', { file_path: '/elsewhere/x.txt' }, 'denied', true) }
   const page = '```html\n<!doctype html>\n<title>Star map</title>\n<h1>Stars</h1>\n```\n\n```svg\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><circle cx="4.5" cy="4.5" r="4" fill="#FF7628"/></svg>\n```\n'; delta(page); say({ type: 'result', is_error: false, result: page }); process.exit()
 }
+const finish = (t, usage) => { delta(t); say({ type: 'result', is_error: false, result: t, usage }); process.exit() }
+if (/^You turn a person/.test(opt('--system-prompt'))) finish(`## Goal\nBetter: ${/<message>\n([\s\S]*?)\n<\/message>/.exec(text)[1].slice(0, 60)}`)
+if (/^\/(context|compact|usage|recap)/.test(text)) finish(`native ${text}`)
+if (said.includes('ASK')) finish('<title>Star map colours</title>\n\nTwo details first.\n\n```ask\n{"questions":[{"question":"Which style?","options":["Sober","Wild"]},{"question":"Which parts?","options":["Menu","Footer"],"multi":true}]}\n```', { input_tokens: 1200, cache_read_input_tokens: 5000, output_tokens: 90 })
 if (said.includes('SLOW')) { delta('first part'); await new Promise(r => setTimeout(r, 30000)) }
 say({ type: 'rate_limit_event', rate_limit_info: { unifiedWindows: { five_hour: { utilization: 0.08, resetsAt: 1798581000 }, seven_day: { utilization: 0.42, resetsAt: 1798653600 } } } })
 const reply = `This function reads the folder once and keeps the most recent file. It uses only Node.

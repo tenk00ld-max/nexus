@@ -1,6 +1,7 @@
 import { AppWindow, Code2, Download, ExternalLink, File, FolderOpen, Globe, Image, Link2, PanelLeft, PanelRight, Play, type LucideIcon } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { kindOf, pieces, type Kind } from '../../../shared/made.ts'
+import { rememberSkills } from '../commands.ts'
 import { useT, type Key } from '../i18n.ts'
 import { api, attempt, save, useNexus } from '../store.ts'
 import { Button, Icon, Switch } from './ui.tsx'
@@ -26,6 +27,7 @@ function Item({ m }: { m: Made }) {
 export function Panel({ open, flipped, onClose }: { open: boolean; flipped: boolean; onClose: () => void }) {
   const t = useT(), { messages, settings: { claude }, models } = useNexus(), answers = messages.filter(m => m.role === 'assistant'), last = answers.at(-1), trace = answers.findLast(m => m.trace)?.trace
   const skills = [...new Set(answers.flatMap(m => m.trace?.skills ?? []))], used = new Set(answers.flatMap(m => m.trace?.connectors.filter(c => c.used).map(c => c.name) ?? [])), isClaude = trace?.program === 'Claude Code'
+  const total = answers.reduce((a, m) => ({ n: a.n + (m.trace?.spent ? m.trace.spent.read + m.trace.spent.cached + m.trace.spent.written : 0), cached: a.cached + (m.trace?.spent?.cached ?? 0) }), { n: 0, cached: 0 }); useEffect(() => { if (trace?.known) rememberSkills(trace.known) }, [trace?.known.length])
   const seen = trace?.connectors ?? [], connectors = [...seen, ...claude.allowed.filter(a => !seen.some(c => c.name === a)).map(name => ({ name, state: '', used: false }))]
   const written = answers.map(m => m.status === 'streaming' ? '' : m.text).join('\0')
   const made = useMemo(() => {
@@ -39,7 +41,7 @@ export function Panel({ open, flipped, onClose }: { open: boolean; flipped: bool
   return <aside data-wall inert={!open} aria-label={t('panel')} className={`drawer broad ${flipped ? 'at-left border-r' : 'at-right border-l'} ${open ? '' : 'shut'} glass flex w-78 shrink-0 flex-col border-line text-[0.93rem] max-[1180px]:absolute max-[1180px]:inset-y-0 max-[1180px]:z-10 max-[1180px]:bg-panel!`}>
     <header className={`drag ${flipped ? '' : 'chrome'} flex h-13 shrink-0 items-center gap-2 pr-3 pl-4`}><h2 className="flex-1 truncate font-medium">{t('panel')}</h2><Icon label={t('hidePanel')} onClick={onClose}>{flipped ? <PanelLeft size={17} /> : <PanelRight size={17} />}</Icon></header>
     <div className="min-h-0 flex-1 overflow-y-auto pb-6">
-      <Block title={t('environment')}>{trace ? <dl><Line name={t('software')}>{trace.program} {trace.version}</Line><Line name={t('model')}>{models.find(m => m.id === last?.model)?.name ?? last?.model?.split('/').slice(1).join('/')}</Line><Line name={t('folder')}>{trace.folder ?? t('noFolder')}</Line><Line name={t('tools')}>{trace.tools.join(', ') || t('none')}</Line></dl> : <p className="text-muted">{t('envEmpty')}</p>}</Block>
+      <Block title={t('environment')}>{trace ? <dl><Line name={t('software')}>{trace.program} {trace.version}</Line><Line name={t('model')}>{models.find(m => m.id === last?.model)?.name ?? last?.model?.split('/').slice(1).join('/')}</Line><Line name={t('folder')}>{trace.folder ?? t('noFolder')}</Line>{total.n > 0 && <Line name={t('tok')}><span title={`${total.cached.toLocaleString()} ${t('tokCached')}`}>{total.n.toLocaleString()}</span></Line>}<Line name={t('tools')}>{trace.tools.join(', ') || t('none')}</Line></dl> : <p className="text-muted">{t('envEmpty')}</p>}</Block>
       <Block title={t('skills')}>{skills.length ? <><p className="mb-1.5 text-muted">{t('usedHere')}</p><Tags names={skills} /></> : <p className="text-muted">{t(claude.skills ? 'noSkillUsed' : 'skillsOff')}</p>}
         {isClaude && trace.known.length > 0 && <details className="mt-2"><summary className="cursor-pointer text-muted hover:text-text">{trace.known.length} {t('available')}</summary><div className="mt-2"><Tags names={trace.known} /></div></details>}</Block>
       <Block title={t('connectors')}>{!claude.connectors ? <p className="text-muted">{t('connectorsOff')}</p> : !connectors.length ? <p className="text-muted">{t('connectorsEmpty')}</p> : <><p className="mb-1 text-muted">{t('allowHint')}</p>{connectors.map(c => <Switch key={c.name} label={c.name} hint={[used.has(c.name) && t('usedHere'), c.state && (c.state === 'connected' ? t('s.ready') : c.state === 'needs-auth' ? t('needsAuth') : c.state)].filter(Boolean).join(', ')} on={claude.allowed.includes(c.name)} onChange={on => save({ claude: { ...claude, allowed: on ? [...claude.allowed, c.name] : claude.allowed.filter(a => a !== c.name) } })} />)}</>}

@@ -18,6 +18,10 @@ const MIGRATIONS = [`
 `, `
   create table categories (id text primary key, name text not null, color text not null, created_at integer not null) strict;
   alter table conversations add column category_id text references categories(id) on delete set null;
+`, `
+  alter table conversations add column source text;
+  alter table conversations add column source_title text;
+  alter table conversations add column source_count integer;
 `]
 
 type Row = Record<string, any>
@@ -50,6 +54,21 @@ export class Database {
   editConversation(id: string, p: { title?: string; projectId?: string | null; categoryId?: string | null; pinned?: boolean }) {
     const c = this.conversation(id)
     this.run('update conversations set title = ?, project_id = ?, category_id = ?, pinned = ? where id = ?', p.title?.trim().slice(0, 120) || c.title, p.projectId === undefined ? c.projectId : p.projectId, p.categoryId === undefined ? c.categoryId : p.categoryId, Number(p.pinned ?? c.pinned), id); return toConversation(this.one('select * from conversations where id = ?', id)!)
+  }
+  /** The conversation copied from this Claude Code session, and what the person did to it since. */
+  imported(source: string) { const r = this.one('select * from conversations where source = ?', source); return r && { id: r.id as string, title: r.title as string, renamed: r.title !== r.source_title, touched: (this.one('select count(*) n from messages where conversation_id = ?', r.id) as Row).n !== r.source_count } }
+  /** A copy made by 0.6.1, which did not write down where it came from: same first message, same length. */
+  likeImported(first: string, count: number) {
+    const r = this.one("select c.* from conversations c where c.source is null and c.claude_session is null and (select count(*) from messages m where m.conversation_id = c.id) = ? and (select m.text from messages m where m.conversation_id = c.id and m.role = 'user' order by m.seq limit 1) = ?", count, first)
+    return r && { id: r.id as string, title: r.title as string, renamed: r.title !== first.replace(/\s+/g, ' ').slice(0, 80), touched: false }
+  }
+  keepImport(id: string | null, c: { source: string; title: string; at: number; messages: { role: Message['role']; text: string }[] }) {
+    this.db.exec('begin')
+    try {
+      const to = id ?? this.addConversation(c.title, null).id; this.run('delete from messages where conversation_id = ?', to)
+      for (const m of c.messages) this.addMessage({ conversationId: to, role: m.role, text: m.text, status: 'done' })
+      this.run('update conversations set title = ?, source = ?, source_title = ?, source_count = ?, updated_at = ? where id = ?', c.title, c.source, c.title, c.messages.length, c.at, to); this.db.exec('commit')
+    } catch (e) { this.db.exec('rollback'); throw e }
   }
   touch(id: string) { this.run('update conversations set updated_at = ? where id = ?', Date.now(), id) }
   setSession(id: string, session: string | null, seen = 0) { this.run('update conversations set claude_session = ?, claude_seen = ? where id = ?', session, seen, id) }

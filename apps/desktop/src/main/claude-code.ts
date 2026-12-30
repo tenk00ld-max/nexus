@@ -64,7 +64,7 @@ export function claudeCode(o: { path: () => string | null; emptyFolder: string }
       const write = !!r.folder && !!r.write, x = r.extras ?? { skills: false, connectors: false, allowed: [] }, connectors = x.connectors ? x.allowed.map(toolPrefix) : []
       const tools = [...(r.folder ? ['Read', 'Glob', 'Grep'] : []), ...(write ? ['Write', 'Edit'] : []), ...(x.skills ? ['Skill'] : [])].join(','), rules = [...(write ? ['Edit(./**)'] : []), ...(x.skills ? ['Skill'] : []), ...connectors].join(',')
       const args = [...l.prefix, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
-        '--model', r.model, '--system-prompt', r.system, '--tools', tools, ...(rules ? ['--allowedTools', rules] : []), ...(x.connectors ? [] : ['--strict-mcp-config']), '--setting-sources', x.skills || x.connectors ? 'user' : '',
+        '--model', r.model, ...(r.effort ? ['--effort', r.effort] : []), '--system-prompt', r.system, '--tools', tools, ...(rules ? ['--allowedTools', rules] : []), ...(x.connectors ? [] : ['--strict-mcp-config']), '--setting-sources', x.skills || x.connectors ? 'user' : '',
         ...(r.session ? [r.session.resume ? '--resume' : '--session-id', r.session.id] : ['--no-session-persistence'])]
       const before = r.history.length ? `<earlier_conversation>\n${r.history.map(t => `<${t.role}>\n${withFiles(t)}\n</${t.role}>`).join('\n')}\n</earlier_conversation>\n\n` : ''
       const content = [...r.message.attachments.filter(a => a.kind === 'image').map(a => ({ type: 'image', source: { type: 'base64', media_type: a.mime, data: a.data } })), { type: 'text', text: before + withFiles(r.message) }]
@@ -104,7 +104,10 @@ export function claudeCode(o: { path: () => string | null; emptyFolder: string }
           if (e.type === 'stream_event' && !e.parent_tool_use_id) {
             if (e.event?.type === 'content_block_start' && e.event.content_block?.type === 'text' && streamed) separate = true
             const t = e.event?.delta; if (e.event?.type === 'content_block_delta' && t?.type === 'text_delta' && t.text) { r.onText((separate ? '\n\n' : '') + t.text); separate = false; streamed = true }
-          } else if (e.type === 'result') result = e
+          } else if (e.type === 'result') {
+            result = e; const u = e.usage, n = (v: unknown) => typeof v === 'number' ? v : 0
+            if (u && n(u.input_tokens) + n(u.output_tokens)) { trace.spent = { read: n(u.input_tokens) + n(u.cache_creation_input_tokens), cached: n(u.cache_read_input_tokens), written: n(u.output_tokens) }; tell() }
+          }
           else if (e.type === 'rate_limit_event' && r.onUsage) {
             const w = e.rate_limit_info?.unifiedWindows, usage: PlanUsage[] = Object.entries(w ?? {}).flatMap(([window, x]: [string, any]) => typeof x?.utilization === 'number' ? [{ window, used: x.utilization, resetsAt: (x.resetsAt ?? 0) * 1000 }] : [])
             if (usage.length) r.onUsage(usage)
@@ -122,4 +125,12 @@ export function claudeCode(o: { path: () => string | null; emptyFolder: string }
       })
     }
   }
+}
+
+/** Opens a terminal where the person signs in to Claude themselves. NEXUS never sees the sign-in. */
+export function connectClaude(chosen: string | null) {
+  const l = findClaude(chosen); if (!l) throw new ProviderError('missing')
+  if (process.platform !== 'win32') throw new ProviderError('signed-out')
+  const line = [l.command, ...l.prefix].map(p => `"${p}"`).join(' ')
+  spawn('cmd.exe', ['/d', '/s', '/c', `"start "NEXUS" cmd.exe /s /k "${line} auth login""`], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).unref()
 }

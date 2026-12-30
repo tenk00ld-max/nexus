@@ -18,6 +18,8 @@ interface State {
   history: boolean
   /** The black hole is shown even where it is switched off: the hidden scene needs it. */
   summon?: boolean
+  /** The Ctrl+K search is open. */
+  palette?: boolean
   /** What the buddy acts out. */
   mood: Mood
 }
@@ -56,6 +58,11 @@ export async function send() {
     const conversations = await api.conversations(); set({ conversations }); if (!active && get().active === null) await open(conversationId)
   } catch (e) { setDraft(d, active ?? ''); fail(e) } // the message is never lost
 }
+/** Sends a text as it is, beside whatever is being typed. */
+export async function say(text: string): Promise<boolean> {
+  const { active, projectId, pickedModel } = get()
+  try { await api.send({ conversationId: active, projectId, text, attachments: [], model: pickedModel }); return true } catch (e) { fail(e); return false }
+}
 
 function chime() {
   const a = new AudioContext(), g = a.createGain(); g.connect(a.destination); g.gain.setValueAtTime(0, a.currentTime); g.gain.linearRampToValueAtTime(0.06, a.currentTime + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + 0.9)
@@ -67,6 +74,7 @@ api.onEvent(e => {
   if (e.type === 'delta') { if (s.mood !== 'write') set({ mood: 'write' }) } else if (e.type === 'message' && e.message.role === 'assistant') set({ mood: ({ streaming: e.message.text ? 'write' : 'think', done: 'happy', error: 'sad', stopped: 'free' } as const)[e.message.status] })
   if (e.type === 'trace') { if (e.conversationId === s.active) set({ messages: s.messages.map(m => m.id === e.messageId ? { ...m, trace: e.trace } : m) }); return }
   if (e.type === 'usage') set({ usage: e.usage })
+  else if (e.type === 'conversations') void api.conversations().then(conversations => { set({ conversations }); const a = get().active; if (a && !conversations.some(c => c.id === a)) void open(null) })
   else if (e.type === 'update') set({ update: e.update })
   else if (e.type === 'conversation') { set({ conversations: [e.conversation, ...s.conversations.filter(c => c.id !== e.conversation.id)].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt) }); if (s.settings.theme.sounds) chime() }
   else if (e.type === 'delta') { if (e.conversationId === s.active) set({ messages: s.messages.map(m => m.id === e.messageId ? { ...m, text: m.text + e.text } : m) }) }

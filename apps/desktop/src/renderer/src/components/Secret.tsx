@@ -3,10 +3,10 @@ import { createPortal } from 'react-dom'
 import type { Dimension, KingAct } from '../dimension.ts'
 import { ghost, IN, LASTS } from '../paranoia.ts'
 import { buddyRef, holeAt, holeRef } from '../secret.ts'
-import { open as openChat, useNexus } from '../store.ts'
+import { api, attempt, open as openChat, useNexus } from '../store.ts'
 
 const CODE = ['arrowup', 'arrowup', 'arrowdown', 'arrowdown', 'arrowleft', 'arrowright', 'arrowleft', 'arrowright', 'b', 'a']
-const CRYSTAL = 'http://127.0.0.1:8765/index.html#accueil', PARANOIA = 'https://paranoiastudio.fr/'
+const PARANOIA = 'https://paranoiastudio.fr/'
 const TEXT = {
   fr: {
     why: 'Pourquoi t’as fait ça ?!',
@@ -31,7 +31,7 @@ type Phase = 'off' | 'why' | 'suck' | 'there' | 'ghost' | 'back'
 
 export function Secret() {
   const lang = useNexus(s => s.settings.language), T = TEXT[lang], [phase, setPhase] = useState<Phase>('off'), [step, setStep] = useState(0), [said, setSaid] = useState(''), [bye, setBye] = useState<string | null>(null)
-  const was = useRef({ css: '', zoom: 0.92 }), pulled = useRef<HTMLElement[]>([]), back = useRef<{ view: ReturnType<typeof useNexus.getState>['view']; active: string | null } | null>(null), stage = useRef<HTMLCanvasElement>(null), veil = useRef<HTMLDivElement>(null), dim = useRef<Dimension | null>(null), from = useRef(holeAt()), timers = useRef<number[]>([]), busy = useRef(false)
+  const was = useRef<{ css: string | null; zoom: number }>({ css: null, zoom: 0.92 }), pulled = useRef<HTMLElement[]>([]), back = useRef<{ view: ReturnType<typeof useNexus.getState>['view']; active: string | null } | null>(null), stage = useRef<HTMLCanvasElement>(null), veil = useRef<HTMLDivElement>(null), dim = useRef<Dimension | null>(null), from = useRef(holeAt()), timers = useRef<number[]>([]), busy = useRef(false)
   const later = useCallback((ms: number, f: () => void) => { timers.current.push(window.setTimeout(f, ms)) }, [])
   const root = () => document.getElementById('root')!
   const calm = () => !useNexus.getState().settings.theme.animations || matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -39,8 +39,8 @@ export function Secret() {
   const reset = useCallback(() => {
     useNexus.setState({ summon: false })
     timers.current.forEach(clearTimeout); timers.current = []; dim.current?.destroy(); dim.current = null
-    const c = document.querySelector<HTMLCanvasElement>('[data-hole]'); if (c && was.current.css) { c.style.cssText = was.current.css; holeRef.current?.move({ zoom: 0.92, roll: -0.16, flare: 0 }) }
-    was.current = { css: '', zoom: 0.92 }; for (const e of pulled.current) e.classList.remove('pulled', 'sucked'); pulled.current = []; root().inert = false
+    const c = document.querySelector<HTMLCanvasElement>('[data-hole]'); if (c && was.current.css !== null) { c.style.cssText = was.current.css; holeRef.current?.move({ zoom: 0.92, roll: -0.16, flare: 0 }) }
+    was.current = { css: null, zoom: 0.92 }; for (const e of pulled.current) e.classList.remove('pulled', 'sucked'); pulled.current = []; root().inert = false
     // Back to the page the code was typed on.
     const b = back.current; back.current = null; if (b) { if (b.active) void openChat(b.active); useNexus.setState({ view: b.view }) } busy.current = false; setPhase('off'); setStep(0); setBye(null)
   }, [])
@@ -142,7 +142,7 @@ export function Secret() {
         {!bye && step < T.lines.length && <small>{T.skip}</small>}
       </div>}
       {choosing && <div className="secret-choices">
-        <button type="button" className="crystal" onClick={() => { open(CRYSTAL); leave(T.off, 'cheer', giveBack) }}><b>{T.crystal[0]}</b><span>{T.crystal[1]}</span></button>
+        <button type="button" className="crystal" onClick={() => { void attempt(api.openCrystal()); leave(T.off, 'cheer', giveBack) }}><b>{T.crystal[0]}</b><span>{T.crystal[1]}</span></button>
         <button type="button" className="paranoia" onClick={() => { setBye(T.off); later(1400, () => setPhase('ghost')) }}><b>{T.paranoia[0]}</b><span>{T.paranoia[1]}</span></button>
         <button type="button" onClick={() => leave(T.nul, 'sigh', giveBack)}><b>{T.back[0]}</b><span>{T.back[1]}</span></button>
       </div>}

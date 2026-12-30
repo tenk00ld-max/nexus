@@ -8,7 +8,8 @@ import { METHODS, type ChatEvent, type NexusApi, type Settings } from '../shared
 import { changesSince } from '../shared/changes.ts'
 import { kindOf } from '../shared/made.ts'
 import { Chat } from './chat.ts'
-import { claudeCode } from './claude-code.ts'
+import { claudeCode, connectClaude } from './claude-code.ts'
+import { importClaudeHistory } from './claude-history.ts'
 import { Database } from './db.ts'
 import { ollama } from './ollama.ts'
 import { checkPatch, defaults, revive } from './settings.ts'
@@ -17,6 +18,8 @@ import { Updates } from './updates.ts'
 
 /** "owner/name", written in by the build. Empty when the app was built without one. */
 declare const __REPOSITORY__: string
+
+const CRYSTAL = 'http://127.0.0.1:8765/index.html'
 
 let win: BrowserWindow | null = null
 const page = join(import.meta.dirname, '../renderer/index.html'), devUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
@@ -40,6 +43,8 @@ function start() {
   const write = async (name: string, data: unknown) => { const { filePath } = await dialog.showSaveDialog(win!, { defaultPath: name, filters: [{ name: 'JSON', extensions: ['json'] }] }); if (!filePath) return false; writeFileSync(filePath, JSON.stringify(data, null, 2)); return true }
   // 0.3.0 brought glass to every surface: a look saved before gets it once.
   if (!db.setting('glass')) { db.saveSetting('glass', true); const t = settings.theme; if (db.setting('theme') !== undefined && t.panels === 'solid') { const clear = (x: typeof t) => x.panels === 'solid' ? { ...x, panels: 'glass' as const, transparency: Math.max(30, x.transparency) } : x; save({ theme: clear(t), themes: settings.themes.map(clear) }) } }
+  // 0.7.0 lets Claude rewrite prompts: whoever still had the first engine moves to it once.
+  if (!db.setting('opClaude')) { db.saveSetting('opClaude', true); if (settings.promptOp.engine === 'templates') save({ promptOp: { ...settings.promptOp, engine: 'claude' } }) }
   const made = (id: string, i: number) => { const f = db.message(String(id)).trace?.files[i]; if (!f || !existsSync(f)) throw new Error('file-gone'); return f }
   const MIME: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.mp4': 'video/mp4', '.webm': 'video/webm' }
   const sure = async (message: string, yes: string) => (await dialog.showMessageBox(win!, { type: 'warning', message, buttons: [fr() ? 'Annuler' : 'Cancel', yes], defaultId: 0, cancelId: 0 })).response === 1
@@ -48,6 +53,7 @@ function start() {
     settings: () => settings,
     saveSettings: p => { const s = save(checkPatch(p)); if (p.theme) win?.setTitleBarOverlay?.(bar()); return s },
     async pickClaude() { const f = await open({ properties: ['openFile'], filters: process.platform === 'win32' ? [{ name: 'Claude Code', extensions: ['exe', 'cmd'] }] : [] }); return f ? save({ claudePath: f }) : settings },
+    async connectClaude() { connectClaude(settings.claudePath) },
     forgetClaude: () => save({ claudePath: null }),
     status: () => Promise.all(providers.map(p => settings.integrations[p.id] ? p.status() : { id: p.id, state: 'off' as const, detail: '', version: null })),
     models: () => chat.models(),
@@ -66,7 +72,8 @@ function start() {
     },
     send: r => chat.send(r), retry: (id, m) => chat.retry(id, m), stop: id => chat.stop(id),
     previewRoute: (t, m, v) => chat.preview(t, m, v), routes: () => db.routes(), clearRoutes: () => db.clearRoutes(),
-    optimizeLocally: (t, m) => chat.optimizeLocally(t, m),
+    optimizeLocally: (t, m) => chat.optimizeLocally(t, m), optimizeWithClaude: (t, m, c, p) => chat.optimizeWithClaude(t, m, c, p),
+    async openCrystal() { const up = await fetch(CRYSTAL, { method: 'HEAD', signal: AbortSignal.timeout(1200) }).then(r => r.ok, () => false); await shell.openExternal(up ? `${CRYSTAL}#accueil` : 'https://discord.gg/yVfu9t4MBy') },
     projects: () => db.projects(), saveProject: p => db.saveProject(p),
     async pickProjectFolder(id) { const f = await open({ properties: ['openDirectory'] }); return f ? db.setProjectFolder(id, f) : db.project(id) },
     forgetProjectFolder: id => db.setProjectFolder(id, null), deleteProject: id => db.deleteProject(id),
@@ -94,7 +101,7 @@ function start() {
   win = new BrowserWindow({ width: 1320, height: 860, minWidth: 420, minHeight: 520, show: false, backgroundColor: settings.theme.colors.bg, title: 'NEXUS', titleBarStyle: 'hidden', titleBarOverlay: bar(), icon: join(import.meta.dirname, '../../build/icon.png'), webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false } })
   // Opens over the whole screen, still a window. F11 hides the task bar too.
   win.webContents.on('before-input-event', (e, k) => { if (k.type === 'keyDown' && k.key === 'F11') { e.preventDefault(); win?.setFullScreen(!win.isFullScreen()) } })
-  win.once('ready-to-show', () => { win?.maximize(); win?.show(); if (settings.checkUpdates) void updates.check() })
+  win.once('ready-to-show', () => { win?.maximize(); win?.show(); if (settings.checkUpdates) void updates.check(); setTimeout(() => { importClaudeHistory(db, folder).then(n => { if (n) emit({ type: 'conversations' }) }, e => console.error(e)) }, 1500) })
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//i.test(url)) void shell.openExternal(url); return { action: 'deny' } })
   win.webContents.on('will-navigate', (e, url) => { if (!ours(url)) e.preventDefault() })
   win.on('closed', () => { win = null })

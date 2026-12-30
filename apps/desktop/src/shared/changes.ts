@@ -2,6 +2,20 @@ import type { News } from './api.ts'
 
 /** Newest first. Written for people, shown once after an update. Add an entry with every version. */
 export const CHANGES: News[] = [
+  { version: '0.7.0', items: [
+    ['Type / to call a command: change model, compact a conversation, review code… /color opens a colour wheel and puts the code in your message.', 'Tape / pour appeler une commande : changer de modèle, compacter une discussion, relire du code… /color ouvre une roue des couleurs et met le code dans ton message.'],
+    ['Prompt OP is now written by Claude Haiku, which knows what you were talking about and loses none of your requests. It costs very little; the old engine is still in Settings.', 'Prompt OP est maintenant écrit par Claude Haiku, qui sait de quoi vous parliez et ne perd aucune demande. Ça coûte très peu ; l’ancien moteur reste dans Réglages.'],
+    ['Claude can ask you questions before it works: you answer with one click.', 'Claude peut te poser des questions avant de travailler : tu réponds d’un clic.'],
+    ['Concise mode: short answers with everything useful, to save your plan. Each answer shows the tokens it used.', 'Mode concis : des réponses courtes avec toutes les infos utiles, pour économiser ton forfait. Chaque réponse montre ses tokens.'],
+    ['Ctrl+K searches conversations, pages and commands.', 'Ctrl+K cherche dans les discussions, les pages et les commandes.'],
+    ['Conversations have real names, and the ones from Claude Code arrive with their own title and date.', 'Les discussions ont de vrais noms, et celles de Claude Code arrivent avec leur titre et leur date.']
+  ] },
+  { version: '0.6.2', items: [
+    ['Automatic updates are now connected to the NEXUS GitHub repository.', 'Les mises à jour automatiques sont maintenant reliées au dépôt GitHub de NEXUS.']
+  ] },
+  { version: '0.6.1', items: [
+    ['Connect Claude Code from NEXUS with a guided sign-in, without typing the command yourself.', 'Connecte Claude Code depuis NEXUS avec une connexion guidée, sans saisir toi-même la commande.']
+  ] },
   { version: '0.6.0', items: [
     ['Sort your conversations into categories: drag one onto a category, or use the label button.', 'Range tes discussions par catégories : glisse-les dessus, ou utilise le bouton étiquette.'],
     ['A button next to your message chooses where the AI works: no folder, a folder of this PC, or Claude’s cloud.', 'Un bouton près du message choisit où l’IA travaille : aucun dossier, un dossier du PC, ou le cloud de Claude.'],

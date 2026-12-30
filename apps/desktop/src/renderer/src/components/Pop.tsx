@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { Mark } from './ui.tsx'
 
 /** A pane that opens from a button and folds back into it. It lives on the body, so no other pane can cut it. */
-export function Pop({ open, anchor, onClose, align = 'start', wide = 0, className = '', children }: { open: boolean; anchor: RefObject<HTMLElement | null>; onClose: () => void; align?: 'start' | 'end'; /** Smallest width, pixels. */ wide?: number; className?: string; children: ReactNode }) {
+export function Pop({ open, anchor, onClose, align = 'start', wide = 0, tall = 460, className = '', children }: { open: boolean; anchor: RefObject<HTMLElement | null>; onClose: () => void; align?: 'start' | 'end'; /** Smallest width, pixels. */ wide?: number; tall?: number; className?: string; children: ReactNode }) {
   const [here, setHere] = useState(open), [at, setAt] = useState<CSSProperties & { up?: boolean }>({}), ref = useRef<HTMLDivElement>(null)
   useEffect(() => { if (open) { setHere(true); return } const id = setTimeout(() => setHere(false), 150); return () => clearTimeout(id) }, [open])
   useLayoutEffect(() => {
@@ -11,7 +11,7 @@ export function Pop({ open, anchor, onClose, align = 'start', wide = 0, classNam
     const place = () => {
       const a = anchor.current?.getBoundingClientRect(), h = ref.current?.scrollHeight ?? 0; if (!a) return
       const below = innerHeight - a.bottom - 14, above = a.top - 14, up = below < Math.min(h, 320) && above > below, width = Math.max(a.width, wide)
-      setAt({ up, minWidth: width, maxHeight: Math.min(460, up ? above : below), ...(up ? { bottom: innerHeight - a.top + 6 } : { top: a.bottom + 6 }), ...(align === 'end' || a.left + width > innerWidth - 8 ? { right: Math.max(8, innerWidth - a.right) } : { left: Math.max(8, a.left) }) })
+      setAt({ up, minWidth: width, maxHeight: Math.min(tall, up ? above : below), ...(up ? { bottom: innerHeight - a.top + 6 } : { top: a.bottom + 6 }), ...(align === 'end' || a.left + width > innerWidth - 8 ? { right: Math.max(8, innerWidth - a.right) } : { left: Math.max(8, a.left) }) })
     }
     place(); addEventListener('resize', place); return () => removeEventListener('resize', place)
   }, [open, here]) // eslint-disable-line
