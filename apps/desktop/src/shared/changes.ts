@@ -2,6 +2,9 @@ import type { News } from './api.ts'
 
 /** Newest first. Written for people, shown once after an update. Add an entry with every version. */
 export const CHANGES: News[] = [
+  { version: '0.6.2', items: [
+    ['Automatic updates are now connected to the NEXUS GitHub repository.', 'Les mises à jour automatiques sont maintenant reliées au dépôt GitHub de NEXUS.']
+  ] },
   { version: '0.6.1', items: [
     ['Connect Claude Code from NEXUS with a guided sign-in, without typing the command yourself.', 'Connecte Claude Code depuis NEXUS avec une connexion guidée, sans saisir toi-même la commande.']
   ] },
