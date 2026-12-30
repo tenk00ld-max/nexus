@@ -22,6 +22,7 @@ jobs:
           $exe = Get-ChildItem "$env:LOCALAPPDATA/Programs", "$env:ProgramFiles" -Recurse -Filter NEXUS.exe -ErrorAction SilentlyContinue | Select-Object -First 1
           if (!$exe) { throw 'NEXUS was not installed' }
           "Installed in $($exe.FullName)"
+          if (!(Test-Path (Join-Path $exe.DirectoryName 'resources/app-update.yml'))) { throw 'NEXUS could not update itself: app-update.yml is missing' }
           Start-Process $exe.FullName; Start-Sleep 20
           $window = Get-Process NEXUS -ErrorAction SilentlyContinue | Where-Object MainWindowTitle
           if (!$window) { throw 'NEXUS did not open a window' }

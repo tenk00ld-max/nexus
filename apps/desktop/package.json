@@ -49,6 +49,11 @@
       "build/icon.png"
     ],
     "asar": true,
+    "publish": {
+      "provider": "github",
+      "owner": "tenk00ld-max",
+      "repo": "nexus"
+    },
     "electronLanguages": [
       "en-US",
       "fr"
