@@ -175,3 +175,5 @@ input[type='range']:hover::-webkit-slider-thumb { transform: scale(1.12) } input
 .wheel { box-shadow: 0 0 44px -10px var(--now); transition: box-shadow 0.25s; animation: spin-open 0.55s cubic-bezier(0.2, 1.1, 0.3, 1); }
 @keyframes spin-open { from { opacity: 0; transform: rotate(-140deg) scale(0.4); } }
 .palette[open] { margin-top: 14vh; overflow: hidden; animation: unfold 0.22s cubic-bezier(0.2, 1.2, 0.35, 1); }
+.preview[open] { width: min(94vw, 84rem); max-width: none; height: 88vh; max-height: none; margin-top: 5vh }
+.work summary { list-style: none } .work summary::-webkit-details-marker { display: none } .work summary svg { transition: rotate 0.2s } .work[open] summary svg { rotate: 90deg }

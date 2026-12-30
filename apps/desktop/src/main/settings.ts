@@ -1,11 +1,11 @@
-import { ASKS, BUILT_IN_THEMES, CONCISE, DEFAULT_PERSONALITY, MODES, NEXUS_THEME, parseTheme, PERSONALITY_OPTIONS, PRIORITIES, type Personality } from '@nexus/core'
+import { ASKS, BUILT_IN_THEMES, CONCISE, DEFAULT_PERSONALITY, EFFORTS, MODES, NEXUS_THEME, parseTheme, PERSONALITY_OPTIONS, PRIORITIES, SPLITS, type Personality } from '@nexus/core'
 import type { Settings } from '../shared/api.ts'
 
 export const defaults = (language: 'fr' | 'en'): Settings => ({
   language, theme: NEXUS_THEME, themes: BUILT_IN_THEMES, person: { name: '', photo: null }, personalities: [DEFAULT_PERSONALITY], personalityId: 'default',
   router: { enabled: true, priority: 'balanced', blocked: [], fallback: null }, modelEdits: {}, promptOp: { mode: 'balanced', engine: 'claude', localModel: null },
-  integrations: { 'claude-code': true, ollama: true }, ollamaUrl: 'http://127.0.0.1:11434', claudePath: null, plan: 'auto', checkUpdates: true, claude: { skills: false, connectors: false, allowed: [] },
-  concise: 'off', asks: 'auto',
+  integrations: { 'claude-code': true, ollama: true }, ollamaUrl: 'http://127.0.0.1:11434', claudePath: null, checkUpdates: true, claude: { skills: false, connectors: false, allowed: [] },
+  concise: 'off', asks: 'auto', effort: 'auto', split: 'auto', web: true,
   buddy: { enabled: true, player: '', skin: null, height: 96, sleepAfter: 90, talks: true }
 })
 const need = (ok: unknown, what: string) => { if (!ok) throw new Error(`invalid:${what}`) }
@@ -33,7 +33,9 @@ export function checkPatch(p: Partial<Settings>): Partial<Settings> {
     case 'promptOp': { const o = p.promptOp!; need(MODES.includes(o?.mode) && ['claude', 'rules', 'templates', 'ollama'].includes(o.engine) && idOrNull(o.localModel), k); out.promptOp = o; break }
     case 'integrations': need(typeof p.integrations?.['claude-code'] === 'boolean' && typeof p.integrations.ollama === 'boolean', k); out.integrations = p.integrations; break
     case 'ollamaUrl': need(text(p.ollamaUrl, 200) && URL.canParse(p.ollamaUrl) && /^https?:$/.test(new URL(p.ollamaUrl).protocol), k); out.ollamaUrl = p.ollamaUrl; break
-    case 'plan': need(['auto', 'none', 'Free', 'Pro', 'Max', 'Ultra'].includes(p.plan!), k); out.plan = p.plan; break
+    case 'effort': need(p.effort === 'auto' || EFFORTS.includes(p.effort!), k); out.effort = p.effort; break
+    case 'split': need(SPLITS.includes(p.split!), k); out.split = p.split; break
+    case 'web': need(typeof p.web === 'boolean', k); out.web = p.web; break
     case 'concise': need(CONCISE.includes(p.concise!), k); out.concise = p.concise; break
     case 'asks': need(ASKS.includes(p.asks!), k); out.asks = p.asks; break
     case 'checkUpdates': need(typeof p.checkUpdates === 'boolean', k); out.checkUpdates = p.checkUpdates; break

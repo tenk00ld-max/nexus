@@ -1,4 +1,4 @@
-import { PanelLeft, PanelRight, Pencil, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react'
+import { Ghost, PanelLeft, PanelRight, Pencil, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Conversation } from '../../../shared/api.ts'
 import { DRAGGED, FileIt, Group, NewCategory } from '../components/Categories.tsx'
@@ -8,7 +8,7 @@ import { MessageView } from '../components/MessageView.tsx'
 import { Panel } from '../components/Panel.tsx'
 import { Button, Hole, Icon, Mark, Sure } from '../components/ui.tsx'
 import { useT, type Key } from '../i18n.ts'
-import { api, attempt, open, useDraft, useNexus } from '../store.ts'
+import { api, attempt, open, planName, useDraft, useNexus } from '../store.ts'
 
 const replace = (c: Conversation) => useNexus.setState(s => ({ conversations: s.conversations.map(x => x.id === c.id ? c : x) }))
 function Item({ c, i }: { c: Conversation; i: number }) {
@@ -29,8 +29,8 @@ function Usage() {
 }
 /** Who you are, and the plan your Claude Code runs on. */
 function Profile() {
-  const t = useT(), { person, plan } = useNexus(s => s.settings), told = useNexus(s => s.status?.find(x => x.id === 'claude-code')?.plan), name = person.name || t('guest')
-  const label = plan === 'none' ? null : plan === 'auto' ? told && told[0]!.toUpperCase() + told.slice(1) : plan
+  const t = useT(), { person } = useNexus(s => s.settings), told = useNexus(s => s.status?.find(x => x.id === 'claude-code')?.plan), name = person.name || t('guest')
+  const label = told && planName(told)
   return <button type="button" aria-label={[name, label].filter(Boolean).join(', ')} onClick={() => useNexus.setState({ view: 'settings' })} className="flex min-w-0 flex-1 items-center gap-2.5 rounded-ctl p-1.5 text-left transition-colors hover:bg-text/6">
     {person.photo ? <img alt="" src={person.photo} className="size-8 shrink-0 rounded-full object-cover" /> : <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full bg-secondary font-semibold text-on-secondary">{name[0]!.toUpperCase()}</span>}
     <span className="truncate">{name}</span>{label && <span className="shrink-0 rounded-full border border-secondary/50 px-2 text-[0.8rem] leading-5 font-semibold text-secondary">{label}</span>}
@@ -42,7 +42,7 @@ function Hello({ text }: { text: string }) {
   return <h1 aria-label={text} className="hello title relative px-6 py-2 text-center text-[2.4rem]" data-perch={document.documentElement.classList.contains('wallpapered') ? '5' : undefined}>{text.split(' ').map((w, i) => <span key={i} aria-hidden className="inline-block whitespace-pre">{[...w].map((c, j) => <span key={j} className="letter" style={{ '--i': Math.abs(n++ - all / 2) } as CSSProperties}>{c}</span>)}{' '}</span>)}</h1>
 }
 export function Workspace() {
-  const t = useT(), { hole, sidebar } = useNexus(s => s.settings.theme), flipped = sidebar === 'right', { conversations, categories, messages, active, projects, models, status, summon, history: shown } = useNexus(), draft = useDraft()
+  const t = useT(), { hole, sidebar } = useNexus(s => s.settings.theme), flipped = sidebar === 'right', { conversations, categories, messages, active, projects, models, status, summon, history: shown, temporary } = useNexus(), draft = useDraft()
   const [query, setQuery] = useState(''), [found, setFound] = useState<string[] | null>(null), [side, setSide] = useState(() => innerWidth > 1180 && localStorage.side !== '0'), [over, setOver] = useState(false)
   const scroll = useRef<HTMLDivElement>(null), stick = useRef(true), busy = messages.at(-1)?.status === 'streaming'
   useEffect(() => { if (!query.trim()) return setFound(null); const id = setTimeout(() => { api.searchConversations(query.trim()).then(setFound, () => {}) }, 120); return () => clearTimeout(id) }, [query])
@@ -58,10 +58,11 @@ export function Workspace() {
         <label className="flex items-center gap-2 rounded-ctl px-3 py-1 text-muted focus-within:bg-surface"><Search size={15} /><input aria-label={t('search')} placeholder={t('search')} value={query} onChange={e => setQuery(e.target.value)} className="bare w-full bg-transparent py-1 text-text" /></label><NewCategory /></div>
       <ul className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">{categories.length ? [...categories, null].map(g => { const of = list.filter(c => c.categoryId === (g?.id ?? null)); return (g ? !found || of.length > 0 : of.length > 0) && <Group key={g?.id ?? 'none'} category={g} list={of}>{of.map((c, i) => <Item key={c.id} c={c} i={i} />)}</Group> }) : list.map((c, i) => <Item key={c.id} c={c} i={i} />)}{!list.length && <li className="px-3 py-2 text-muted">{t(found ? 'noMatch' : 'noChats')}</li>}</ul><Usage /><div className="flex items-center gap-1 border-t border-line p-2"><Profile /><Gear align={flipped ? 'end' : 'start'} /></div></aside>
     <div className="flex min-w-0 flex-1 flex-col">
-      <header className={`drag ${(flipped ? shown : side) ? '' : 'chrome'} relative z-1 flex h-13 shrink-0 items-center gap-3 px-3`}>{!shown && <span className="pop-in flex"><Icon label={t('showHistory')} onClick={() => setShown(true)}><PanelLeft size={17} className={flipped ? '-scale-x-100' : ''} /></Icon><Gear /></span>}<div className="flex min-w-0 flex-1">{title && <span key={active} className="arrive frame truncate px-3 py-0.5 font-medium">{title}</span>}</div>
+      <header className={`drag ${(flipped ? shown : side) ? '' : 'chrome'} relative z-1 flex h-13 shrink-0 items-center gap-3 px-3`}>{!shown && <span className="pop-in flex"><Icon label={t('showHistory')} onClick={() => setShown(true)}><PanelLeft size={17} className={flipped ? '-scale-x-100' : ''} /></Icon><Gear /></span>}<div className="flex min-w-0 flex-1">{title && <span key={active} className="arrive frame truncate px-3 py-0.5 font-medium">{title}</span>}{temporary && <span className="arrive frame flex items-center gap-2 px-3 py-0.5 text-muted"><Ghost size={15} />{t('temporary')}</span>}</div>
+        {!active && <Icon label={t(temporary ? 'temporaryOff' : 'temporaryOn')} aria-pressed={temporary} className={temporary ? 'text-accent' : ''} onClick={() => useNexus.setState({ temporary: !temporary })}><Ghost size={17} /></Icon>}
         {!side && <Icon label={t('showPanel')} onClick={() => toggle(true)}><PanelRight size={17} /></Icon>}</header>
       {active ? <div ref={scroll} onScroll={e => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60 }} className="flex-1 overflow-y-auto"><div className="mx-auto max-w-(--chat-width) space-y-8 px-4 pt-4 pb-28">{messages.map((m, i) => <MessageView key={m.id} m={m} last={i === messages.length - 1} />)}</div></div>
-        : <div className="relative flex min-h-0 flex-1 flex-col items-center justify-end pb-18">{(hole || summon) && <Hole stir={draft.text.length} className="absolute inset-x-0 -top-13 h-[calc(100%+3.25rem)] w-full" />}<Hello text={t('hello')} />{status && !models.length && <p className="relative mt-3 px-6 text-center text-muted">{t('e.no-model')} <button type="button" className="text-glow underline underline-offset-4" onClick={() => useNexus.setState({ view: 'integrations' })}>{t('integrations')}</button></p>}</div>}
+        : <div className="relative flex min-h-0 flex-1 flex-col items-center justify-end pb-18">{(hole || summon) && <Hole stir={draft.text.length} className="absolute inset-x-0 -top-13 h-[calc(100%+3.25rem)] w-full" />}<Hello text={t('hello')} />{temporary && <p className="relative mt-2 max-w-[52ch] px-6 text-center text-muted">{t('temporaryNote')}</p>}{status && !models.length && <p className="relative mt-3 px-6 text-center text-muted">{t('e.no-model')} <button type="button" className="text-glow underline underline-offset-4" onClick={() => useNexus.setState({ view: 'claude' })}>{t('claude')}</button></p>}</div>}
       <Composer busy={busy} /></div>
     <Panel open={side} flipped={flipped} onClose={() => toggle(false)} />
     {over && <div className="pointer-events-none absolute inset-3 z-20 rounded-card border-2 border-accent bg-accent/8" />}

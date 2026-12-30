@@ -1,4 +1,4 @@
-import { CLAUDE_MODELS } from '@nexus/core'
+import { CLAUDE_MODELS, parseSplit } from '@nexus/core'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -7,9 +7,10 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ChatEvent, Settings } from '../src/shared/api.ts'
 import { Chat } from '../src/main/chat.ts'
-import { claudeCode, findClaude } from '../src/main/claude-code.ts'
+import { claudeCode, findClaude, runClaude } from '../src/main/claude-code.ts'
 import { Database } from '../src/main/db.ts'
 import { ollama } from '../src/main/ollama.ts'
+import { connectorAddress, Plugins, rank, readCatalogue, readConnectors, readRegistry } from '../src/main/plugins.ts'
 import { changesSince, CHANGES } from '../src/shared/changes.ts'
 import { kindOf, pieces } from '../src/shared/made.ts'
 import { checkPatch, defaults, revive } from '../src/main/settings.ts'
@@ -50,7 +51,7 @@ describe('Claude Code', () => {
     const { id, reply } = await send('hello', { model: opus })
     expect(reply).toMatchObject({ status: 'done', model: opus }); expect(reply.text).toContain('newestFile'); expect(calls()[0].args).toContain('claude-opus-5-6')
     expect(events.filter(e => e.type === 'delta').map(e => e.type === 'delta' && e.text).join('')).toBe(reply.text)
-    const { args } = calls()[0]; expect(args[args.indexOf('--tools') + 1]).toBe(''); expect(args).toContain('--strict-mcp-config'); expect(args[args.indexOf('--setting-sources') + 1]).toBe('')
+    const { args } = calls()[0]; expect(args[args.indexOf('--tools') + 1]).toBe('WebSearch,WebFetch'); expect(args).toContain('--strict-mcp-config'); expect(args[args.indexOf('--setting-sources') + 1]).toBe('')
     expect(events).toContainEqual({ type: 'usage', usage: expect.arrayContaining([expect.objectContaining({ window: 'seven_day', used: 0.42 })]) }); expect(db.conversations()[0]!.id).toBe(id)
   })
   it('continues its session, and is told once what another AI said', async () => {
@@ -70,7 +71,7 @@ describe('Claude Code', () => {
   it('gives read-only tools only when the project allows it', async () => {
     const p = db.saveProject({ name: 'P', notes: 'Uses Rust', canRead: false, canWrite: false }); db.setProjectFolder(p.id, dir)
     await send('a', { model: opus, projectId: p.id }); db.saveProject({ ...p, canRead: true }); await send('b', { model: opus, projectId: p.id })
-    const [a, b] = calls().map(c => c.args); expect(a[a.indexOf('--tools') + 1]).toBe(''); expect(b[b.indexOf('--tools') + 1]).toBe('Read,Glob,Grep'); expect(a[a.indexOf('--system-prompt') + 1]).toContain('Uses Rust')
+    const [a, b] = calls().map(c => c.args); expect(a[a.indexOf('--tools') + 1]).toBe('WebSearch,WebFetch'); expect(b[b.indexOf('--tools') + 1]).toBe('Read,Glob,Grep,WebSearch') // never a page of the web together with a folder; expect(a[a.indexOf('--system-prompt') + 1]).toContain('Uses Rust')
   })
   it('keeps the partial answer when stopped', async () => {
     const { conversationId: id } = await chat.send({ conversationId: null, projectId: null, text: 'SLOW', attachments: [], model: opus })
@@ -82,6 +83,73 @@ describe('Claude Code', () => {
     const { id, reply } = await send('FAIL', { model: opus }); expect(reply.error).toMatch(/^signed-out:/); expect(db.messages(id)[0]!.text).toBe('FAIL')
   })
   it('reports a missing program', async () => { s.claudePath = '/nowhere/claude'; expect((await send('x', { model: opus })).reply.error).toMatch(/^missing/) })
+})
+
+describe('like Claude', () => {
+  const eventually = async (ok: () => boolean) => { for (let i = 0; i < 300 && !ok(); i++) await new Promise(r => setTimeout(r, 20)); expect(ok()).toBe(true) }
+  const arg = (n: number, name: string) => { const { args } = calls()[n]; return args.includes(name) ? args[args.indexOf(name) + 1] : undefined }
+  it('thinks as hard as asked, within what the model knows', async () => {
+    await send('a', { model: opus }); s.effort = 'xhigh'; await send('b', { model: opus }); await send('c', { model: 'claude-code/claude-opus-4-6' }); await send('d', { model: 'claude-code/claude-haiku-4-5' })
+    expect([0, 1, 2, 3].map(n => arg(n, '--effort'))).toEqual([undefined, 'xhigh', 'high', undefined])
+  })
+  it('opens a conversation for each unrelated task, once, and links them', async () => {
+    const { id, reply } = await send('SPLIT this', { model: opus }); expect(arg(0, '--system-prompt')).toContain('```split')
+    await eventually(() => db.conversations().length === 3 && !chat.busy && !db.messages(id).at(-1)!.text.includes('Lyon"}'))
+    const { tasks } = parseSplit(db.message(reply.id).text), made = tasks.map(t => db.messages(t.id!)); expect(made.map(m => m[0]!.text)).toEqual(['Give me a pancake recipe', 'Plan two days in Lyon']); expect(made.every(m => m[1]!.status === 'done' && m[1]!.model === opus)).toBe(true)
+    expect(arg(1, '--system-prompt')).not.toContain('```split'); expect(await chat.splitOff(reply.id, 0)).toBe(tasks[0]!.id); expect(db.conversations()).toHaveLength(3)
+  })
+  it('asks first, or never splits, when told so', async () => {
+    s.split = 'ask'; const { reply } = await send('SPLIT this', { model: opus }); await new Promise(r => setTimeout(r, 100)); expect(db.conversations()).toHaveLength(1)
+    const [a, b] = await Promise.all([chat.splitOff(reply.id, 1), chat.splitOff(reply.id, 1)]); expect(a).toBe(b); expect(db.conversations()).toHaveLength(2); await expect(chat.splitOff(reply.id, 9)).rejects.toThrow()
+    await settled(a); s.split = 'off'; await send('hello', { model: opus }); expect(calls().at(-1).args.join()).not.toContain('```split')
+  })
+  it('sends a message again with other words, and never loses what came after', async () => {
+    const { id } = await send('one', { model: small }); await send('two', { id, model: small }); const [first, , second] = db.messages(id)
+    expect((await chat.editMessage(second!.id, 'two again', small)).conversationId).toBe(id); await settled(id); expect(db.messages(id).map(m => m.text)).toEqual(['one', 'café', 'two again', 'café'])
+    const { conversationId: copy } = await chat.editMessage(first!.id, 'other start', small); await settled(copy); expect(copy).not.toBe(id); expect(db.messages(copy).map(m => m.text)).toEqual(['other start', 'café']); expect(db.messages(id)).toHaveLength(4)
+    await expect(chat.editMessage(db.messages(id)[1]!.id, 'x', small)).rejects.toThrow()
+  })
+  it('copies a conversation up to a message', async () => {
+    const { id, reply } = await send('one', { model: small }); await send('two', { id, model: small }); const c = chat.fork(reply.id); expect(c.title).toBe('One (copy)'); expect(db.messages(c.id).map(m => m.text)).toEqual(['one', 'café'])
+    await send('three', { id: c.id, model: small }); expect(db.messages(c.id)).toHaveLength(4); expect(db.messages(id)).toHaveLength(4)
+  })
+  it('leaves no trace of a temporary conversation', async () => {
+    const { conversationId: id } = await chat.send({ conversationId: null, projectId: null, text: 'secret words', attachments: [], model: opus, temporary: true }); await settled(id)
+    expect(calls()[0].args).toContain('--no-session-persistence'); expect(db.conversations()).toEqual([]); expect(db.search('secret')).toEqual([]); expect(events.some(e => e.type === 'conversation')).toBe(false)
+    await send('second', { id, model: opus }); expect(calls()[1].text).toContain('secret words'); db.close(); db = new Database(join(dir, 'x.db')); expect(db.messages(id)).toEqual([]); expect(db.routes()).toEqual([])
+  })
+  it('shows its thinking and its searches, and searches only when allowed', async () => {
+    const { reply } = await send('THINK', { model: opus }); expect(reply.trace).toMatchObject({ thought: 'I compare the two options first.', steps: [{ tool: 'WebSearch', what: 'weather in Lyon' }] }); s.web = false; await send('THINK', { model: opus }); expect(arg(1, '--tools')).toBe('')
+    s.web = true; s.claude = { skills: false, connectors: true, allowed: ['link'] }; await send('THINK', { model: opus }); expect(arg(2, '--tools')).toBe('WebSearch') // with a connector, no page either
+  })
+  it('reads a PDF with Claude only', async () => {
+    const pdf = { name: 'a.pdf', kind: 'pdf' as const, mime: 'application/pdf', data: 'JVBERi0=' }; await expect(chat.send({ conversationId: null, projectId: null, text: 'x', attachments: [{ ...pdf, mime: 'text/html' }], model: opus })).rejects.toThrow('file-too-large')
+    const { conversationId } = await chat.send({ conversationId: null, projectId: null, text: 'x', attachments: [pdf], model: small }); expect((await settled(conversationId)).model).not.toBe(small)
+  })
+})
+
+describe('plugins and connectors', () => {
+  const make = (get?: typeof fetch) => new Plugins((args, time) => runClaude(s.claudePath, dir, args, time), get)
+  it('finds, installs, switches off and removes', async () => {
+    const x = make(); expect((await x.find('')).list[0]!.name).toBe('frontend-design'); const { list, total } = await x.find('browser test'); expect(list.map(p => p.name)).toEqual(['playwright']); expect(total).toBe(1)
+    expect(list[0]).toMatchObject({ link: 'https://github.com/example/playwright', installed: false }); await x.change(await x.named('playwright@official'), 'install'); expect(calls().at(-1).args).toEqual(['plugin', 'install', 'playwright@official', '-s', 'user'])
+    const mine = async () => (await x.installed()).find(p => p.name === 'playwright'); expect(await mine()).toMatchObject({ enabled: true, description: 'Drive a real browser to test a page' }); await x.change((await mine())!, 'disable'); expect((await mine())!.enabled).toBe(false); await x.change((await mine())!, 'uninstall'); expect(await mine()).toBeUndefined()
+    await expect(x.named('--evil@official')).rejects.toThrow(); await expect(x.named('nothing@official')).rejects.toThrow()
+  })
+  it('leaves out plugins that need a command to be fetched, and odd names', () => {
+    const { available } = readCatalogue(JSON.stringify({ available: [{ pluginId: 'a@m', name: 'a', source: { source: 'command', command: 'x' } }, { pluginId: '-b@m', name: 'b' }, { pluginId: 'c@m', name: 'c', source: { url: 'javascript:1' } }] })); expect(available.map(p => [p.id, p.link])).toEqual([['c@m', null]])
+  })
+  it('puts names before descriptions', () => expect(rank([{ name: 'big', description: 'about pdf', installs: 9000 }, { name: 'pdf', description: '', installs: 2 }], 'pdf').map(x => x.name)).toEqual(['pdf', 'big']))
+  it('reads the state of each connector', () => expect(readConnectors('Checking…\n\nclaude.ai Link-MCP: https://l.example/mcp - ✔ Connected\nplugin:emerald:coffre: node a - b.js - ✔ Connected\nnotion: https://mcp.notion.com/mcp (HTTP) - ! Needs authentication\nx: https://x.example - ✘ Failed to connect').map(c => [c.name, c.title, c.state, c.mine])).toEqual([['claude.ai Link-MCP', 'Link-MCP', 'connected', false], ['plugin:emerald:coffre', 'emerald', 'connected', false], ['notion', 'Notion', 'needs-auth', true], ['x', 'x', 'failed', true]]))
+  it('searches the registry, keeps what needs only an address, and works offline for known services', async () => {
+    const servers = [{ server: { name: 'io.x/mail', title: 'Mail', description: 'd', remotes: [{ type: 'streamable-http', url: 'https://mail.example/mcp' }] } }, { server: { name: 'io.x/key', remotes: [{ type: 'streamable-http', url: 'https://k.example', headers: [{ isRequired: true }] }] } }, { server: { name: 'io.x/tpl', remotes: [{ type: 'streamable-http', url: 'https://{tenant}.example' }] } }, { server: { name: 'io.x/local', packages: [{}] } }]
+    expect(readRegistry({ servers }).map(c => c.name)).toEqual(['mail']); let asked = ''; const x = make((async (u: string) => { asked = u; return Response.json({ servers }) }) as unknown as typeof fetch); expect((await x.findConnectors('notion')).map(c => c.name)).toEqual(['notion', 'mail']); expect(asked).toContain('search=notion')
+    const off = make((async () => { throw new Error() }) as unknown as typeof fetch); expect((await off.findConnectors('notion')).map(c => c.name)).toEqual(['notion']); await expect(off.findConnectors('zzz')).rejects.toThrow('registry-offline')
+  })
+  it('adds and removes by a checked name and address', async () => {
+    const x = make(); await x.add('notion', 'https://mcp.notion.com/mcp'); expect(calls().at(-1).args).toEqual(['mcp', 'add', '--transport', 'http', '-s', 'user', 'notion', 'https://mcp.notion.com/mcp']); expect((await x.connectors()).map(c => c.name)).toContain('notion'); await x.remove('notion'); expect((await x.connectors()).map(c => c.name)).not.toContain('notion')
+    for (const [n, u] of [['--header', 'https://a.b'], ['a', 'http://a.b'], ['a', 'https://u:p@a.b'], ['a b', 'https://a.b']] as const) await expect(x.add(n, u)).rejects.toThrow('invalid'); expect(connectorAddress('file:///x')).toBeNull()
+  })
 })
 
 describe('models', () => {
@@ -155,11 +223,11 @@ describe('what Claude used and made', () => {
   const project = (canWrite: boolean) => { const p = db.saveProject({ name: 'P', notes: '', canRead: true, canWrite: false }); db.setProjectFolder(p.id, dir); return db.saveProject({ ...db.project(p.id), canRead: true, canWrite }) }
   it('uses no skill, connector or writing tool unless allowed', async () => {
     const { reply } = await send('MAKE', { model: opus, projectId: project(false).id }), { args } = calls()[0]
-    expect(args).toContain('--strict-mcp-config'); expect(args).not.toContain('--allowedTools'); expect(reply.trace).toMatchObject({ program: 'Claude Code', version: '9.9.9', folder: dir, tools: ['Read', 'Glob', 'Grep'], skills: [], connectors: [], files: [] })
+    expect(args).toContain('--strict-mcp-config'); expect(args[args.indexOf('--allowedTools') + 1]).toBe('WebSearch'); expect(reply.trace).toMatchObject({ program: 'Claude Code', version: '9.9.9', folder: dir, tools: ['Read', 'Glob', 'Grep', 'WebSearch'], skills: [], connectors: [], files: [] })
   })
   it('reports them once allowed, and keeps only files that were written', async () => {
     s.claude = { skills: true, connectors: true, allowed: ['plugin:emerald:coffre'] }; const { reply } = await send('MAKE', { model: opus, projectId: project(true).id }), { args } = calls()[0]
-    expect(args[args.indexOf('--allowedTools') + 1]).toBe('Edit(./**),Skill,mcp__plugin_emerald_coffre'); expect(reply.trace).toMatchObject({ known: ['docs', 'pdf'], skills: ['docs'], connectors: [{ name: 'plugin:emerald:coffre', used: true }, { name: 'link', used: false }] })
+    expect(args[args.indexOf('--allowedTools') + 1]).toBe('WebSearch,Edit(./**),Skill,mcp__plugin_emerald_coffre'); expect(reply.trace).toMatchObject({ known: ['docs', 'pdf'], skills: ['docs'], connectors: [{ name: 'plugin:emerald:coffre', used: true }, { name: 'link', used: false }] })
     expect(reply.trace!.files).toHaveLength(2); expect(reply.trace!.files[0]).toMatch(/\.png$/); expect(reply.trace!.files[1]).toBe(join(dir, 'site.html')); expect(reply.trace!.files.every(f => existsSync(f))).toBe(true)
   })
   it('forgets permissions when the folder changes', () => { const p = project(true); expect(p.canWrite).toBe(true); expect(db.setProjectFolder(p.id, '/other')).toMatchObject({ canRead: false, canWrite: false }) })

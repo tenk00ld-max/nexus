@@ -1,4 +1,4 @@
-import type { Model, ProviderId } from '@nexus/core'
+import type { Effort, Model, ProviderId } from '@nexus/core'
 import type { Attachment, PlanUsage, ProviderStatus, Settings, Trace } from '../shared/api.ts'
 
 export interface Turn { role: 'user' | 'assistant'; text: string; attachments: Attachment[] }
@@ -10,7 +10,8 @@ export interface ChatRequest {
   /** Folder the person opened to this conversation. Reading only, unless `write`. */
   folder?: string | null; write?: boolean
   extras?: Settings['claude']
-  effort?: 'low'
+  effort?: Effort
+  web?: boolean
   signal: AbortSignal
   onText(delta: string): void
   onUsage?(u: PlanUsage[]): void

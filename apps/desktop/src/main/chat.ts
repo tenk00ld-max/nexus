@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { allowed, asksPrompt, concisePrompt, HISTORY_LIMIT, localModelInstruction, personalityPrompt, recent, rewriter, rewriteRequest, route, settle, detectLanguage, TITLE_RULE, TitleFilter, titleFrom, DEFAULT_PERSONALITY, type Mode, type Model } from '@nexus/core'
-import type { Attachment, ChatEvent, Message, SendRequest, Settings, Trace } from '../shared/api.ts'
+import { allowed, asksPrompt, concisePrompt, effortFor, HISTORY_LIMIT, localModelInstruction, parseSplit, personalityPrompt, recent, rewriter, rewriteRequest, route, settle, SPLIT_RULE, withTasks, detectLanguage, TITLE_RULE, TitleFilter, titleFrom, DEFAULT_PERSONALITY, type Mode, type Model } from '@nexus/core'
+import type { Attachment, ChatEvent, Message, PlanUsage, SendRequest, Settings, Trace } from '../shared/api.ts'
 import type { Database } from './db.ts'
 import { ProviderError, type Provider, type Turn } from './provider.ts'
 
@@ -10,15 +10,18 @@ export function checkAttachments(list: Attachment[]) {
   if (!Array.isArray(list) || list.length > 20) throw new Error('too-many-files')
   for (const a of list) {
     if (typeof a.name !== 'string' || typeof a.data !== 'string') throw new Error('unreadable-file')
-    if (a.kind === 'image' ? !MIME.test(a.mime) || a.data.length > 7_000_000 : a.kind !== 'text' || a.data.length > 400_000) throw new Error('file-too-large')
+    if (a.kind === 'pdf' ? a.mime !== 'application/pdf' || a.data.length > 14_000_000 : a.kind === 'image' ? !MIME.test(a.mime) || a.data.length > 7_000_000 : a.kind !== 'text' || a.data.length > 400_000) throw new Error('file-too-large')
   }
 }
+
+const has = (kind: Attachment['kind'], m: Pick<Message, 'attachments'>) => m.attachments.some(a => a.kind === kind)
 
 /** Commands that Claude Code itself carries out. They must reach it alone, word for word. */
 const NATIVE = /^\/(?:compact|context|usage|recap)(?=\s|$)/
 
 export class Chat {
   private running = new Map<string, AbortController>()
+  private splitting = new Map<string, Promise<string>>()
   constructor(private db: Database, private providers: Provider[], private settings: () => Settings, private emit: (e: ChatEvent) => void) {}
 
   /** Models of every AI that is switched on and answers, with the person's own ratings. */
@@ -26,32 +29,52 @@ export class Chat {
     const s = this.settings(), lists = await Promise.all(this.providers.filter(p => s.integrations[p.id]).map(p => p.models().catch(() => [])))
     return lists.flat().map(m => ({ ...m, ...s.modelEdits[m.id] }))
   }
-  async preview(text: string, model: string | null, needsVision: boolean) {
-    const s = this.settings(), native = NATIVE.test(text), all = await this.models()
+  async preview(text: string, model: string | null, needsVision: boolean, pdf = false) {
+    const s = this.settings(), native = pdf || NATIVE.test(text), all = await this.models()
     return route(text, native ? all.filter(m => m.provider === 'claude-code') : all, { ...s.router, ...(s.concise === 'max' && s.router.priority === 'balanced' ? { priority: 'economy' as const } : {}), manual: model, needsVision })
   }
 
-  async send(r: SendRequest) {
+  /** `alone`: a task that was itself handed over is done, never handed over again. */
+  async send(r: SendRequest, alone = false) {
     const text = r.text.trim(); checkAttachments(r.attachments); if (!text && !r.attachments.length) throw new Error('empty')
     if (r.conversationId && this.running.has(r.conversationId)) throw new Error('busy')
-    const chosen = await this.preview(text, r.model, r.attachments.some(a => a.kind === 'image')); if (!chosen) throw new Error('no-model')
-    const c = r.conversationId ? this.db.conversation(r.conversationId) : this.db.addConversation(titleFrom(text) || r.attachments[0]?.name || 'NEXUS', r.projectId)
+    const chosen = await this.preview(text, r.model, has('image', r), has('pdf', r)); if (!chosen) throw new Error('no-model')
+    const c = r.conversationId ? this.db.conversation(r.conversationId) : this.db.addConversation(titleFrom(text) || r.attachments[0]?.name || 'NEXUS', r.projectId, !!r.temporary)
     const asked = this.db.addMessage({ conversationId: c.id, role: 'user', text, attachments: r.attachments, status: 'done' })
-    this.emit({ type: 'message', message: asked }); void this.answer(c.id, asked, chosen, !r.conversationId && !NATIVE.test(text))
+    this.emit({ type: 'message', message: asked }); void this.answer(c.id, asked, chosen, !r.conversationId && !NATIVE.test(text), !alone)
     return { conversationId: c.id }
   }
   async retry(conversationId: string, model: string | null) {
     if (this.running.has(conversationId)) throw new Error('busy')
     const all = this.db.messages(conversationId), asked = all.findLast(m => m.role === 'user'); if (!asked) throw new Error('empty')
-    const chosen = await this.preview(asked.text, model, asked.attachments.some(a => a.kind === 'image')); if (!chosen) throw new Error('no-model')
+    const chosen = await this.preview(asked.text, model, has('image', asked), has('pdf', asked)); if (!chosen) throw new Error('no-model')
     for (const m of all) if (m.seq > asked.seq) this.db.deleteMessage(m.id)
     this.db.setSession(conversationId, null); void this.answer(conversationId, asked, chosen)
+  }
+  async editMessage(messageId: string, words: string, model: string | null) {
+    const m = this.db.message(messageId), text = String(words).trim(), all = this.db.messages(m.conversationId); if (m.role !== 'user' || !text) throw new Error('empty')
+    if (this.running.has(m.conversationId)) throw new Error('busy')
+    if (all.some(x => x.role === 'user' && x.seq > m.seq)) return this.send({ conversationId: this.copy(m.conversationId, m.seq - 1).id, projectId: null, text, attachments: m.attachments, model })
+    this.db.rewriteMessage(m.id, text); this.emit({ type: 'message', message: this.db.message(m.id) }); await this.retry(m.conversationId, model); return { conversationId: m.conversationId }
+  }
+  fork(messageId: string) { const m = this.db.message(messageId); return this.copy(m.conversationId, m.seq) }
+  private copy(id: string, seq: number) { return this.db.copyConversation(id, seq, `${this.db.conversation(id).title} ${this.settings().language === 'fr' ? '(copie)' : '(copy)'}`) }
+  /** Pressing twice, or pressing while NEXUS does it by itself, still opens one conversation. */
+  splitOff(messageId: string, index: number, model: string | null = null) {
+    const key = `${messageId}/${index}`, now = this.splitting.get(key) ?? this.openTask(messageId, index, model).finally(() => this.splitting.delete(key)); this.splitting.set(key, now); return now
+  }
+  private async openTask(messageId: string, index: number, model: string | null) {
+    const m = this.db.message(messageId), { tasks } = parseSplit(m.text), task = tasks[index]; if (!task || m.role !== 'assistant') throw new Error('empty'); if (task.id) return task.id
+    const from = this.db.conversation(m.conversationId), files = this.db.messages(from.id).findLast(x => x.role === 'user' && x.seq < m.seq)?.attachments ?? []
+    const { conversationId } = await this.send({ conversationId: null, projectId: from.projectId, text: task.prompt, attachments: files, model }, true); this.db.editConversation(conversationId, { categoryId: from.categoryId })
+    const text = withTasks(this.db.message(m.id).text, tasks.map((x, i) => i === index ? { ...x, id: conversationId } : x)); this.db.rewriteMessage(m.id, text)
+    this.emit({ type: 'message', message: this.db.message(m.id) }); this.emit({ type: 'conversations' }); return conversationId
   }
   get busy() { return this.running.size > 0 }
   stop(id: string) { this.running.get(id)?.abort() }
   stopAll() { for (const c of this.running.values()) c.abort() }
 
-  private async answer(id: string, asked: Message, chosen: NonNullable<Awaited<ReturnType<Chat['preview']>>>, first = false) {
+  private async answer(id: string, asked: Message, chosen: NonNullable<Awaited<ReturnType<Chat['preview']>>>, first = false, split = false) {
     const control = new AbortController(); this.running.set(id, control)
     const reply = this.db.addMessage({ conversationId: id, role: 'assistant', text: '', model: chosen.model.id, status: 'streaming' })
     const record = (m: Model, reasons: string[]) => this.db.addRoute({ conversationId: id, modelId: m.id, how: chosen.how, task: chosen.classification.task, complexity: chosen.classification.complexity, reasons })
@@ -63,14 +86,14 @@ export class Chat {
       if (Date.now() - saved > 1000) { saved = Date.now(); this.db.saveMessage(reply) }
     }
     try {
-      try { await this.ask(id, asked, reply, chosen.model, control.signal, onText) }
+      try { await this.ask(id, asked, reply, chosen.model, control.signal, onText, split) }
       catch (e) {
         // Another model may take over only if nothing was shown yet and the person did not pick this one.
         const s = this.settings(), spare = chosen.how !== 'manual' && !reply.text && !control.signal.aborted
-          ? allowed(await this.models(), s.router.blocked).find(m => m.id === s.router.fallback && m.id !== chosen.model.id && (m.vision || !asked.attachments.some(a => a.kind === 'image'))) : undefined
+          ? allowed(await this.models(), s.router.blocked).find(m => m.id === s.router.fallback && m.id !== chosen.model.id && (m.vision || !has('image', asked)) && (m.provider === 'claude-code' || !has('pdf', asked))) : undefined
         if (!spare) throw e
         head = new TitleFilter(); reply.model = spare.id; record(spare, ['fallback']); this.emit({ type: 'message', message: { ...reply } })
-        await this.ask(id, asked, reply, spare, control.signal, onText)
+        await this.ask(id, asked, reply, spare, control.signal, onText, split)
       }
       onText(head.end(), true); reply.status = control.signal.aborted ? 'stopped' : 'done'
       if (NATIVE.test(asked.text) && !reply.text.trim()) reply.text = '✓'
@@ -82,21 +105,23 @@ export class Chat {
     if (reply.status !== 'done') this.db.setSession(id, null)
     if (first && head.title && this.db.conversation(id).title === title) this.db.editConversation(id, { title: head.title }) // unless the person renamed it meanwhile
     this.db.saveMessage(reply); this.db.touch(id)
-    this.emit({ type: 'message', message: { ...reply } }); const { session: _, seen: __, ...conversation } = this.db.conversation(id); this.emit({ type: 'conversation', conversation })
+    this.emit({ type: 'message', message: { ...reply } }); const { session: _, seen: __, ...conversation } = this.db.conversation(id); if (!conversation.temporary) this.emit({ type: 'conversation', conversation })
+    if (split && reply.status === 'done' && this.settings().split === 'auto') for (let i = 0, n = parseSplit(reply.text).tasks.length; i < n; i++) await this.splitOff(reply.id, i, chosen.how === 'manual' ? chosen.model.id : null).catch(e => console.error('split', e)) // its card then offers to open it by hand
   }
 
-  private async ask(id: string, asked: Message, reply: Message, model: Model, signal: AbortSignal, onText: (t: string, all?: boolean) => void) {
+  private async ask(id: string, asked: Message, reply: Message, model: Model, signal: AbortSignal, onText: (t: string, all?: boolean) => void, split: boolean) {
     const s = this.settings(); if (s.router.blocked.includes(model.id)) throw new ProviderError('failed', 'blocked')
     const provider = this.providers.find(p => p.id === model.provider)!, c = this.db.conversation(id), project = c.projectId ? this.db.project(c.projectId) : null
     const personality = s.personalities.find(p => p.id === s.personalityId) ?? DEFAULT_PERSONALITY
-    const system = personalityPrompt(personality) + (s.person.name ? `\nThe person is called ${s.person.name}.` : '') + (project ? `\n\nCurrent project: ${project.name}\n${project.notes}` : '') + [concisePrompt(s.concise), asksPrompt(s.asks), TITLE_RULE].filter(Boolean).map(x => `\n\n${x}`).join('')
+    const system = personalityPrompt(personality) + (s.person.name ? `\nThe person is called ${s.person.name}.` : '') + (project ? `\n\nCurrent project: ${project.name}\n${project.notes}` : '') + [concisePrompt(s.concise), asksPrompt(s.asks), TITLE_RULE, split && s.split !== 'off' && !c.temporary && model.provider === 'claude-code' ? SPLIT_RULE : ''].filter(Boolean).map(x => `\n\n${x}`).join('')
     // Claude Code refuses a “/word” it does not know, and the question is lost. A space makes it plain words. Skills are called that way, so they stay.
     const message = turn(asked); if (message.text.startsWith('/') && !NATIVE.test(message.text) && !s.claude.skills) message.text = ` ${message.text}`
-    const past = this.db.messages(id).filter(m => m.seq < asked.seq && m.text), lately = (list: Message[]) => recent(list, HISTORY_LIMIT[s.concise]).map(turn), base = { model: model.ref, system, message, signal, onText: (t: string) => onText(t), ...(s.concise === 'max' && model.provider === 'claude-code' && !/haiku-4/.test(model.ref) ? { effort: 'low' as const } : {}) }
+    const past = this.db.messages(id).filter(m => m.seq < asked.seq && m.text), lately = (list: Message[]) => recent(list, HISTORY_LIMIT[s.concise]).map(turn), base = { model: model.ref, system, message, signal, onText: (t: string) => onText(t), effort: s.effort !== 'auto' ? effortFor(model, s.effort) : s.concise === 'max' ? effortFor(model, 'low') : undefined, web: s.web }
     const onTrace = (trace: Trace) => { reply.trace = trace; this.db.saveMessage(reply); this.emit({ type: 'trace', conversationId: id, messageId: reply.id, trace }) }
     if (model.provider !== 'claude-code') onTrace({ program: 'Ollama', version: null, folder: null, tools: [], known: [], skills: [], connectors: [], files: [] })
     if (model.provider !== 'claude-code') return provider.chat({ ...base, history: lately(past) })
-    const folder = project?.canRead ? project.folder : null, extras = s.claude, write = !!project?.canWrite, onUsage = (usage: import('../shared/api.ts').PlanUsage[]) => this.emit({ type: 'usage', usage })
+    const folder = project?.canRead ? project.folder : null, extras = s.claude, write = !!project?.canWrite, onUsage = (usage: PlanUsage[]) => this.emit({ type: 'usage', usage })
+    if (c.temporary) return provider.chat({ ...base, folder, write, extras, onTrace, onUsage, history: lately(past) }) // no session: nothing is kept on disk
     const start = async () => { const session = randomUUID(); await provider.chat({ ...base, folder, write, extras, onTrace, onUsage, history: lately(past), session: { id: session, resume: false } }); this.db.setSession(id, session, reply.seq) }
     if (NATIVE.test(asked.text)) {
       if (!c.session && asked.text.startsWith('/compact')) return onText(s.language === 'fr' ? 'Rien à compacter : la conversation est encore courte.' : 'Nothing to compact: this conversation is still short.', true)

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { kindOf, pieces, type Kind } from '../../../shared/made.ts'
 import { rememberSkills } from '../commands.ts'
 import { useT, type Key } from '../i18n.ts'
+import { shownText } from './Work.tsx'
 import { api, attempt, save, useNexus } from '../store.ts'
 import { Button, Icon, Switch } from './ui.tsx'
 
@@ -16,7 +17,7 @@ const Tags = ({ names }: { names: string[] }) => <ul className="flex flex-wrap g
 function Item({ m }: { m: Made }) {
   const t = useT(), I = ICON[m.kind], [data, setData] = useState<string | null>(m.text !== undefined && m.kind === 'image' ? `data:image/svg+xml;utf8,${encodeURIComponent(m.text)}` : null), [id, index] = m.file ?? []
   useEffect(() => { if (id && (m.kind === 'image' || m.kind === 'video')) api.fileData(id, index!).then(setData, () => {}) }, [id, index, m.kind])
-  const main = () => void (m.file ? attempt(api.openFile(...m.file)) : m.kind === 'link' ? window.open(m.text) : m.kind === 'site' ? attempt(api.openPage(m.text!)) : attempt(api.saveText(m.name, m.text!)))
+  const main = () => void (m.file ? attempt(api.openFile(...m.file)) : m.kind === 'link' ? window.open(m.text) : m.kind === 'site' ? useNexus.setState({ preview: { html: m.text!, name: m.name } }) : attempt(api.saveText(m.name, m.text!)))
   return <li className="overflow-hidden rounded-card border border-line bg-surface">
     {data && (m.kind === 'video' ? <video controls src={data} className="max-h-44 w-full bg-bg" /> : <img alt={m.name} src={data} className="max-h-44 w-full bg-bg/40 object-contain" />)}
     <div className="flex items-center gap-2 py-1.5 pr-1 pl-3"><I size={16} className="shrink-0 text-accent" /><span className="min-w-0 flex-1 truncate" title={m.name}>{m.name}</span>
@@ -34,7 +35,7 @@ export function Panel({ open, flipped, onClose }: { open: boolean; flipped: bool
     const all: Made[] = [], files = new Set<string>(); let count = 0
     for (const m of answers) {
       m.trace?.files.forEach((f, i) => { if (!files.has(f)) { files.add(f); all.push({ key: f, kind: kindOf(f), name: f.split(/[\\/]/).at(-1)!, file: [m.id, i] }) } })
-      if (m.status !== 'streaming') { const p = pieces(m.text, count); count += p.length; p.forEach((x, i) => all.push({ key: `${m.id}-${i}`, ...x })) }
+      if (m.status !== 'streaming') { const p = pieces(shownText(m.text), count); count += p.length; p.forEach((x, i) => all.push({ key: `${m.id}-${i}`, ...x })) }
     }
     return all.reverse()
   }, [written, answers.map(m => m.trace?.files.length).join()])

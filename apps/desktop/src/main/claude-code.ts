@@ -36,21 +36,26 @@ const reason = (text: string): ProviderError =>
   : /log ?in|logged in|authenticat|OAuth|API key/i.test(text) ? new ProviderError('signed-out', text)
   : /limit|quota|credit/i.test(text) ? new ProviderError('limit', text) : new ProviderError('failed', text)
 
+// A NEXUS started from inside Claude Code must not look like a nested session.
+const env = () => { const { CLAUDECODE: _, ELECTRON_RUN_AS_NODE: __, ...rest } = process.env; return rest }
+/** Runs one of Claude Code's own commands, without any shell, and gives back what it wrote. */
+export const runClaude = (chosen: string | null, cwd: string, args: string[], timeout = 20000) => new Promise<{ code: number | null; out: string; err: string }>((done, fail) => {
+  const l = findClaude(chosen); if (!l) return fail(new ProviderError('missing'))
+  const c = spawn(l.command, [...l.prefix, ...args], { cwd, env: env(), windowsHide: true, timeout, stdio: ['ignore', 'pipe', 'pipe'] }); let out = '', err = ''
+  c.stdout.setEncoding('utf8').on('data', d => { out += d }); c.stderr.setEncoding('utf8').on('data', d => { err += d }); c.on('error', e => fail(new ProviderError('missing', e.message))); c.on('close', code => done({ code, out: out.trim(), err: err.trim() }))
+})
+/** What a tool was used on, in a few words. */
+const target = (name: string, i: any): string => { const v = name === 'WebSearch' ? i?.query : name === 'WebFetch' ? i?.url : name === 'Skill' ? i?.skill ?? i?.command : i?.file_path ? String(i.file_path).split(/[\\/]/).at(-1) : i?.pattern; return typeof v === 'string' ? v.slice(0, 200) : '' }
+
 export function claudeCode(o: { path: () => string | null; emptyFolder: string }): Provider {
-  // A NEXUS started from inside Claude Code must not look like a nested session.
-  const env = () => { const { CLAUDECODE: _, ELECTRON_RUN_AS_NODE: __, ...rest } = process.env; return rest }
-  const run = (args: string[]) => new Promise<{ code: number | null; out: string }>((done, fail) => {
-    const l = findClaude(o.path()); if (!l) return fail(new ProviderError('missing'))
-    const c = spawn(l.command, [...l.prefix, ...args], { cwd: o.emptyFolder, env: env(), windowsHide: true, timeout: 20000 }); let out = ''
-    c.stdout.on('data', d => { out += d }); c.stderr.on('data', d => { out += d }); c.on('error', e => fail(new ProviderError('missing', e.message))); c.on('close', code => done({ code, out: out.trim() }))
-  })
+  const run = (args: string[]) => runClaude(o.path(), o.emptyFolder, args)
   return {
     id: 'claude-code',
     async status() {
       const base = { id: 'claude-code' as const, detail: '', version: null }
       try {
         const [v, auth] = await Promise.all([run(['--version']), run(['auth', 'status'])])
-        if (v.code) return { ...base, state: 'error', detail: v.out.slice(0, 300) }
+        if (v.code) return { ...base, state: 'error', detail: (v.err || v.out).slice(0, 300) }
         const version = /[\d.]+/.exec(v.out)?.[0] ?? null
         // Older versions have no such command: then the first message tells.
         const plan = /"subscriptionType":\s*"([A-Za-z0-9 _-]{1,30})"/.exec(auth.out)?.[1] ?? null
@@ -62,16 +67,17 @@ export function claudeCode(o: { path: () => string | null; emptyFolder: string }
       const l = findClaude(o.path()); if (!l) return Promise.reject(new ProviderError('missing'))
       // Reading and writing stay inside the folder: Claude Code refuses any other path unless a rule allows it, and none does.
       const write = !!r.folder && !!r.write, x = r.extras ?? { skills: false, connectors: false, allowed: [] }, connectors = x.connectors ? x.allowed.map(toolPrefix) : []
-      const tools = [...(r.folder ? ['Read', 'Glob', 'Grep'] : []), ...(write ? ['Write', 'Edit'] : []), ...(x.skills ? ['Skill'] : [])].join(','), rules = [...(write ? ['Edit(./**)'] : []), ...(x.skills ? ['Skill'] : []), ...connectors].join(',')
+      const web = !r.web ? [] : r.folder || connectors.length ? ['WebSearch'] : ['WebSearch', 'WebFetch'] // an opened page could tell it to send files or a connector's data away in an address
+      const tools = [...(r.folder ? ['Read', 'Glob', 'Grep'] : []), ...(write ? ['Write', 'Edit'] : []), ...(x.skills ? ['Skill'] : []), ...web].join(','), rules = [...web, ...(write ? ['Edit(./**)'] : []), ...(x.skills ? ['Skill'] : []), ...connectors].join(',')
       const args = [...l.prefix, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
-        '--model', r.model, ...(r.effort ? ['--effort', r.effort] : []), '--system-prompt', r.system, '--tools', tools, ...(rules ? ['--allowedTools', rules] : []), ...(x.connectors ? [] : ['--strict-mcp-config']), '--setting-sources', x.skills || x.connectors ? 'user' : '',
+        '--model', r.model, ...(r.effort ? ['--effort', r.effort] : []), '--system-prompt', r.system, '--tools', tools, ...(rules ? ['--allowedTools', rules] : []), '--settings', '{"showThinkingSummaries":true}', ...(x.connectors ? [] : ['--strict-mcp-config']), '--setting-sources', x.skills || x.connectors ? 'user' : '',
         ...(r.session ? [r.session.resume ? '--resume' : '--session-id', r.session.id] : ['--no-session-persistence'])]
       const before = r.history.length ? `<earlier_conversation>\n${r.history.map(t => `<${t.role}>\n${withFiles(t)}\n</${t.role}>`).join('\n')}\n</earlier_conversation>\n\n` : ''
-      const content = [...r.message.attachments.filter(a => a.kind === 'image').map(a => ({ type: 'image', source: { type: 'base64', media_type: a.mime, data: a.data } })), { type: 'text', text: before + withFiles(r.message) }]
+      const content = [...r.message.attachments.filter(a => a.kind === 'image').map(a => ({ type: 'image', source: { type: 'base64', media_type: a.mime, data: a.data } })), ...r.message.attachments.filter(a => a.kind === 'pdf').map(a => ({ type: 'document', title: a.name, source: { type: 'base64', media_type: a.mime, data: a.data } })), { type: 'text', text: before + withFiles(r.message) }]
       return new Promise<void>((done, fail) => {
         if (r.signal.aborted) return done()
         const c = spawn(l.command, args, { cwd: r.folder ?? o.emptyFolder, env: env(), windowsHide: true })
-        let err = '', result: { is_error?: boolean; result?: string; errors?: string[] } | null = null, streamed = false, separate = false
+        let err = '', result: { is_error?: boolean; result?: string; errors?: string[] } | null = null, streamed = false, separate = false, told = 0
         const cwd = r.folder ?? o.emptyFolder, trace: Trace = { program: 'Claude Code', version: null, folder: r.folder ?? null, tools: [], known: [], skills: [], connectors: [], files: [] }, writing = new Map<string, string>(), tell = () => r.onTrace?.(structuredClone(trace))
         const stop = () => { c.kill() }; r.signal.addEventListener('abort', stop, { once: true })
         c.stderr.on('data', d => { err = (err + d).slice(-4000) })
@@ -90,6 +96,7 @@ export function claudeCode(o: { path: () => string | null; emptyFolder: string }
             let news = false
             for (const c of e.message.content) {
               if (c?.type === 'tool_use') {
+                if (!e.parent_tool_use_id && (trace.steps ??= []).length < 80) { trace.steps.push({ tool: String(c.name).replace(/^mcp__(.+?)__/, '$1: ').slice(0, 120), what: target(c.name, c.input) }); news = true }
                 const server = trace.connectors.find(s => String(c.name).startsWith(`${toolPrefix(s.name)}__`)); if (server && !server.used) news = server.used = true
                 const skill = c.name === 'Skill' && (c.input?.skill ?? c.input?.command); if (typeof skill === 'string' && !trace.skills.includes(skill)) { trace.skills.push(skill); news = true }
                 if ((c.name === 'Write' || c.name === 'Edit') && typeof c.input?.file_path === 'string') writing.set(c.id, resolve(cwd, c.input.file_path))
@@ -103,9 +110,11 @@ export function claudeCode(o: { path: () => string | null; emptyFolder: string }
           }
           if (e.type === 'stream_event' && !e.parent_tool_use_id) {
             if (e.event?.type === 'content_block_start' && e.event.content_block?.type === 'text' && streamed) separate = true
-            const t = e.event?.delta; if (e.event?.type === 'content_block_delta' && t?.type === 'text_delta' && t.text) { r.onText((separate ? '\n\n' : '') + t.text); separate = false; streamed = true }
+            if (e.event?.type === 'content_block_start' && e.event.content_block?.type === 'thinking' && trace.thought) trace.thought += '\n\n'
+            const t = e.event?.delta; if (t?.type === 'thinking_delta' && t.thinking && (trace.thought ?? '').length < 30_000) { trace.thought = (trace.thought ?? '') + t.thinking; if (Date.now() - told > 400) { told = Date.now(); tell() } }
+            if (e.event?.type === 'content_block_delta' && t?.type === 'text_delta' && t.text) { r.onText((separate ? '\n\n' : '') + t.text); separate = false; streamed = true }
           } else if (e.type === 'result') {
-            result = e; const u = e.usage, n = (v: unknown) => typeof v === 'number' ? v : 0
+            result = e; if (trace.thought) tell(); const u = e.usage, n = (v: unknown) => typeof v === 'number' ? v : 0
             if (u && n(u.input_tokens) + n(u.output_tokens)) { trace.spent = { read: n(u.input_tokens) + n(u.cache_creation_input_tokens), cached: n(u.cache_read_input_tokens), written: n(u.output_tokens) }; tell() }
           }
           else if (e.type === 'rate_limit_event' && r.onUsage) {
@@ -127,10 +136,11 @@ export function claudeCode(o: { path: () => string | null; emptyFolder: string }
   }
 }
 
-/** Opens a terminal where the person signs in to Claude themselves. NEXUS never sees the sign-in. */
-export function connectClaude(chosen: string | null) {
+/** Opens a terminal where the person signs in themselves, to Claude or to one of its connectors. NEXUS never sees the sign-in. */
+export function connectClaude(chosen: string | null, connector?: string) {
+  if (connector !== undefined && !/^[\w][\w .:-]{0,80}$/.test(connector)) throw new Error('invalid:connector') // it goes through a shell
   const l = findClaude(chosen); if (!l) throw new ProviderError('missing')
   if (process.platform !== 'win32') throw new ProviderError('signed-out')
   const line = [l.command, ...l.prefix].map(p => `"${p}"`).join(' ')
-  spawn('cmd.exe', ['/d', '/s', '/c', `"start "NEXUS" cmd.exe /s /k "${line} auth login""`], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).unref()
+  spawn('cmd.exe', ['/d', '/s', '/c', `"start "NEXUS" cmd.exe /s /k "${line} ${connector === undefined ? 'auth login' : `mcp login "${connector}"`}""`], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).unref()
 }

@@ -21,7 +21,15 @@ export interface Model {
   local: boolean
   /** Never picked by the router: only by hand, or as the chosen fallback. */
   byHand?: boolean
+  /** Claude models only: versions of one family are shown together, newest first. */
+  family?: string; version?: string
 }
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+export type Effort = (typeof EFFORTS)[number]
+/** How hard a model can be asked to think. Older ones refuse some levels, or all of them. */
+export const effortsOf = (m: Model): readonly Effort[] => m.provider !== 'claude-code' || /haiku-4/.test(m.ref) ? [] : /-4-6$/.test(m.ref) ? EFFORTS.filter(e => e !== 'xhigh') : EFFORTS
+/** The level asked for, or the nearest one below that this model knows. */
+export const effortFor = (m: Model, wanted: Effort): Effort | undefined => effortsOf(m).findLast(e => EFFORTS.indexOf(e) <= EFFORTS.indexOf(wanted))
 export interface RouteOptions {
   enabled: boolean
   priority: Priority
@@ -45,7 +53,7 @@ const FAMILIES = {
 type Family = keyof typeof FAMILIES
 const claude = (family: Family, version: string, key?: string): Model => {
   const ref = `claude-${family}-${version.replace('.', '-')}`
-  return { ...FAMILIES[family], id: `claude-code/${key ?? ref}`, provider: 'claude-code', ref, name: `Claude ${family[0]!.toUpperCase()}${family.slice(1)} ${version}`, vision: true, local: false, ...(key ? {} : { byHand: true }) }
+  return { ...FAMILIES[family], id: `claude-code/${key ?? ref}`, provider: 'claude-code', ref, name: `Claude ${family[0]!.toUpperCase()}${family.slice(1)} ${version}`, vision: true, local: false, family, version, ...(key ? {} : { byHand: true }) }
 }
 export const CLAUDE_MODELS: Model[] = [
   claude('opus', '5.6', 'opus'), claude('sonnet', '5.6', 'sonnet'), claude('haiku', '5.5', 'haiku'),

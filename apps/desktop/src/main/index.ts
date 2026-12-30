@@ -1,17 +1,19 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, type OpenDialogOptions } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session, shell, type OpenDialogOptions } from 'electron'
 import updater from 'electron-updater'
 import { parseTheme } from '@nexus/core'
 import { METHODS, type ChatEvent, type NexusApi, type Settings } from '../shared/api.ts'
 import { changesSince } from '../shared/changes.ts'
 import { kindOf } from '../shared/made.ts'
 import { Chat } from './chat.ts'
-import { claudeCode, connectClaude } from './claude-code.ts'
+import { claudeCode, connectClaude, runClaude } from './claude-code.ts'
 import { importClaudeHistory } from './claude-history.ts'
 import { Database } from './db.ts'
 import { ollama } from './ollama.ts'
+import { connectorAddress, Plugins } from './plugins.ts'
 import { checkPatch, defaults, revive } from './settings.ts'
 import { fetchSkin } from './skins.ts'
 import { Updates } from './updates.ts'
@@ -20,6 +22,11 @@ import { Updates } from './updates.ts'
 declare const __REPOSITORY__: string
 
 const CRYSTAL = 'http://127.0.0.1:8765/index.html'
+
+// Pages Claude makes are shown in a frame with an address of its own: no access to NEXUS, to files or to the internet.
+protocol.registerSchemesAsPrivileged([{ scheme: 'nexus-page', privileges: { standard: true, secure: true } }])
+const PAGE_RULES = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'"
+const previews = new Map<string, string>()
 
 let win: BrowserWindow | null = null
 const page = join(import.meta.dirname, '../renderer/index.html'), devUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
@@ -38,7 +45,7 @@ function start() {
   const updates = new Updates(updater.autoUpdater, app.isPackaged ? __REPOSITORY__ : '', update => emit({ type: 'update', update }), () => chat.busy)
   const bar = () => { const c = settings.theme.colors; return { color: '#00000000', symbolColor: c.text, height: 44 } }
   const providers = [claudeCode({ path: () => settings.claudePath, emptyFolder }), ollama(() => settings.ollamaUrl)]
-  const chat = new Chat(db, providers, () => settings, emit), fr = () => settings.language === 'fr'
+  const chat = new Chat(db, providers, () => settings, emit), fr = () => settings.language === 'fr', plugins = new Plugins((args, time) => runClaude(settings.claudePath, emptyFolder, args, time))
   const open = async (o: OpenDialogOptions) => (await dialog.showOpenDialog(win!, o)).filePaths[0]
   const write = async (name: string, data: unknown) => { const { filePath } = await dialog.showSaveDialog(win!, { defaultPath: name, filters: [{ name: 'JSON', extensions: ['json'] }] }); if (!filePath) return false; writeFileSync(filePath, JSON.stringify(data, null, 2)); return true }
   // 0.3.0 brought glass to every surface: a look saved before gets it once.
@@ -47,7 +54,7 @@ function start() {
   if (!db.setting('opClaude')) { db.saveSetting('opClaude', true); if (settings.promptOp.engine === 'templates') save({ promptOp: { ...settings.promptOp, engine: 'claude' } }) }
   const made = (id: string, i: number) => { const f = db.message(String(id)).trace?.files[i]; if (!f || !existsSync(f)) throw new Error('file-gone'); return f }
   const MIME: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.mp4': 'video/mp4', '.webm': 'video/webm' }
-  const sure = async (message: string, yes: string) => (await dialog.showMessageBox(win!, { type: 'warning', message, buttons: [fr() ? 'Annuler' : 'Cancel', yes], defaultId: 0, cancelId: 0 })).response === 1
+  const sure = async (message: string, yes: string, detail = '') => (await dialog.showMessageBox(win!, { type: 'warning', message, detail, noLink: true, buttons: [fr() ? 'Annuler' : 'Cancel', yes], defaultId: 0, cancelId: 0 })).response === 1
 
   const api: NexusApi = {
     settings: () => settings,
@@ -70,8 +77,27 @@ function start() {
       const p = db.saveProject({ name: basename(f), notes: '', canRead: false }); db.setProjectFolder(p.id, f)
       return db.saveProject({ id: p.id, name: p.name, notes: '', canRead: true, canWrite: allowed === 2 })
     },
+    editMessage: (id, t, m) => chat.editMessage(id, t, m), fork: id => chat.fork(id), splitOff: (id, i) => chat.splitOff(id, i),
+    findPlugins: t => plugins.find(String(t)), installedPlugins: () => plugins.installed(), addOfficialPlugins: () => plugins.official(),
+    // Someone else's code: asked in a system window, which a page cannot press.
+    async changePlugin(id, what) {
+      if (!['install', 'uninstall', 'enable', 'disable'].includes(what)) throw new Error('refused')
+      const p = await plugins.named(String(id)), about = [p.description, p.link ?? p.from].filter(Boolean).join('\n\n')
+      if (what === 'install' && !await sure(fr() ? `Installer « ${p.name} » dans Claude Code ?` : `Install “${p.name}” in Claude Code?`, fr() ? 'Installer' : 'Install', `${about}\n\n${fr() ? 'Un plugin vient d’une autre personne. Il peut lancer des programmes sur ce PC. NEXUS utilisera ensuite tes skills et tes hooks Claude Code.' : 'A plugin is made by someone else. It can run programs on this PC. NEXUS will then use your Claude Code skills and hooks.'}`)) return false
+      if (what === 'uninstall' && !await sure(fr() ? `Désinstaller « ${p.name} » de Claude Code ?` : `Remove “${p.name}” from Claude Code?`, fr() ? 'Désinstaller' : 'Remove')) return false
+      await plugins.change(p, what); return true
+    },
+    findConnectors: t => plugins.findConnectors(String(t)), connectors: () => plugins.connectors(),
+    async addConnector(name, url) {
+      const at = connectorAddress(String(url)); if (!at) throw new Error('invalid:connector')
+      if (!await sure(fr() ? `Ajouter le connecteur « ${name} » à Claude ?` : `Add the connector “${name}” to Claude?`, fr() ? 'Ajouter' : 'Add', `${at}\n\n${fr() ? 'Claude pourra utiliser ce service dans tes conversations NEXUS et lui envoyer ce qu’elles demandent. Ajoute seulement un service que tu connais.' : 'Claude will be able to use this service in your NEXUS conversations and send it what they need. Add only a service you know.'}`)) return false
+      await plugins.add(String(name), at); return true
+    },
+    async removeConnector(name) { if (!await sure(fr() ? `Retirer le connecteur « ${name} » de Claude Code ?` : `Remove the connector “${name}” from Claude Code?`, fr() ? 'Retirer' : 'Remove')) return false; await plugins.remove(String(name)); return true },
+    signInConnector: name => connectClaude(settings.claudePath, String(name)),
+    previewPage(html) { const id = randomUUID(); previews.set(id, String(html).slice(0, 5e6)); if (previews.size > 20) previews.delete(previews.keys().next().value!); return `nexus-page://${id}/` },
     send: r => chat.send(r), retry: (id, m) => chat.retry(id, m), stop: id => chat.stop(id),
-    previewRoute: (t, m, v) => chat.preview(t, m, v), routes: () => db.routes(), clearRoutes: () => db.clearRoutes(),
+    previewRoute: (t, m, v, p) => chat.preview(t, m, v, p), routes: () => db.routes(), clearRoutes: () => db.clearRoutes(),
     optimizeLocally: (t, m) => chat.optimizeLocally(t, m), optimizeWithClaude: (t, m, c, p) => chat.optimizeWithClaude(t, m, c, p),
     async openCrystal() { const up = await fetch(CRYSTAL, { method: 'HEAD', signal: AbortSignal.timeout(1200) }).then(r => r.ok, () => false); await shell.openExternal(up ? `${CRYSTAL}#accueil` : 'https://discord.gg/yVfu9t4MBy') },
     projects: () => db.projects(), saveProject: p => db.saveProject(p),
@@ -95,8 +121,9 @@ function start() {
     if (e.senderFrame !== win?.webContents.mainFrame || !ours(e.senderFrame!.url) || !METHODS.includes(method)) return { ok: false, error: 'refused' }
     try { return { ok: true, value: await (api[method] as (...a: unknown[]) => unknown)(...args) } } catch (err) { return { ok: false, error: (err as Error).message } }
   })
-  app.on('before-quit', () => chat.stopAll())
+  app.on('before-quit', () => { chat.stopAll(); db.forgetTemporary() })
 
+  protocol.handle('nexus-page', q => { const page = previews.get(new URL(q.url).hostname); return new Response(page ?? '', { status: page === undefined ? 404 : 200, headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': PAGE_RULES } }) })
   session.defaultSession.setPermissionRequestHandler((_w, p, ok) => ok(p === 'clipboard-sanitized-write'))
   win = new BrowserWindow({ width: 1320, height: 860, minWidth: 420, minHeight: 520, show: false, backgroundColor: settings.theme.colors.bg, title: 'NEXUS', titleBarStyle: 'hidden', titleBarOverlay: bar(), icon: join(import.meta.dirname, '../../build/icon.png'), webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false } })
   // Opens over the whole screen, still a window. F11 hides the task bar too.

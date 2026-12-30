@@ -17,7 +17,7 @@ function Open() {
     const k = plain(q.trim()), fits = (s: string) => !k || k.split(/\s+/).every(w => plain(s).includes(w)), out: { key: string; name: string; note: string; icon: ReactNode; go: () => void }[] = []
     const chats = conversations.filter(c => fits(c.title)), inside = conversations.filter(c => deep.includes(c.id) && !chats.includes(c))
     for (const c of [...chats.slice(0, k ? 12 : 6), ...inside.slice(0, 8)]) out.push({ key: c.id, name: c.title, note: inside.includes(c) ? t('inMessages') : new Date(c.updatedAt).toLocaleDateString(settings.language), icon: <MessageSquare size={16} />, go: () => void open(c.id) })
-    for (const v of ['workspace', 'agents', 'projects', 'integrations', 'settings'] as View[]) if (fits(t(v as 'agents'))) out.push({ key: v, name: t(v as 'agents'), note: t('page'), icon: <CornerDownLeft size={16} />, go: () => useNexus.setState({ view: v }) })
+    for (const v of ['workspace', 'agents', 'projects', 'claude', 'integrations', 'settings'] as View[]) if (fits(t(v as 'agents'))) out.push({ key: v, name: t(v as 'agents'), note: t('page'), icon: <CornerDownLeft size={16} />, go: () => useNexus.setState({ view: v }) })
     for (const c of COMMANDS) if (c.tool !== 'palette' && fits(`/${c.name} ${c.what[fr ? 1 : 0]}`)) out.push({ key: `/${c.name}`, name: `/${c.name}`, note: c.what[fr ? 1 : 0], icon: <Slash size={16} />, go: () => { useNexus.setState({ view: 'workspace' }); setDraft({ text: `/${c.name}`, original: null }); setTimeout(() => dispatchEvent(new Event('nexus:type')), 60) } })
     return out
   }, [q, conversations, deep, settings.language]) // eslint-disable-line

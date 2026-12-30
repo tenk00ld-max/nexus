@@ -31,6 +31,34 @@ export const asksPrompt = (a: Asks) => a === 'off' ? '' : `${a === 'auto'
   ? 'Before you create something for the person (a logo, a site, a text, a program) or make a large change, check that you know what only they can know: its name or subject, who it is for, the style they like, what it must contain. If something like that is missing, do not guess and do not start: ask first. Otherwise work without asking. Never ask about technical choices you can make yourself, and never when you are only asked to explain, answer or fix something clear.'
   : 'Before any task that makes or changes something, first ask the questions whose answers would most improve the result. Do not ask for a simple question.'}\n${FORMAT}`
 
+/** What NEXUS does with a task that belongs in a conversation of its own. */
+export type Split = 'auto' | 'ask' | 'off'
+export const SPLITS: Split[] = ['auto', 'ask', 'off']
+export interface Task { title: string; prompt: string; /** The conversation it was given, once opened. */ id?: string }
+export const SPLIT_RULE = `One conversation, one subject. Before you write, sort what the last message asks.
+Belongs here, so do it: the next step, a correction or a detail of what is being done; several parts of one project; anything that touches the same files; a small question answered in a few lines, whatever it is about.
+Belongs elsewhere, so do NOT do it here: a real task (a text, a plan, code, a recipe, research…) on a subject unrelated to the rest. The app opens it in its own conversation and does it there at once.
+- Unrelated tasks in one message: do only the first one here, and hand over each of the others.
+- The conversation is about something else: write one short sentence saying you are opening it separately, hand it over, and stop.
+To hand over, end the answer with exactly one block, one to four tasks:
+\`\`\`split
+{"tasks":[{"title":"two to five words","prompt":"the whole request, as the person would write it, in their language, with every detail needed: the new conversation knows nothing of this one"}]}
+\`\`\`
+Examples. "Write a poem for my mother, and make me a budget table": write the poem, hand over the table. After a talk about volcanoes, "write a cover letter for a bakery": hand it over. After writing a function, "now add tests": do it here. "For my shop: a name, a logo idea and a slogan": do it all here.`
+
+const SPLIT_BLOCK = /(?:^|\n)[ \t]*```split[ \t]*\n([\s\S]*?)\n?[ \t]*```/
+/** Takes the handed-over tasks out of an answer. While the block is still being written, only what comes before it is shown. */
+export function parseSplit(text: string): { text: string; tasks: Task[] } {
+  const m = SPLIT_BLOCK.exec(text); if (!m) return { text: text.replace(/(?:^|\n)[ \t]*```split[ \t]*(?:\n[\s\S]*)?$/, ''), tasks: [] }
+  try {
+    const list = JSON.parse(m[1]!).tasks, tasks: Task[] = (Array.isArray(list) ? list : []).flatMap((x: any) => typeof x?.prompt === 'string' && x.prompt.trim() ? [{ title: String(x.title ?? '').trim().slice(0, 80) || x.prompt.trim().slice(0, 60), prompt: x.prompt.trim(), ...(typeof x.id === 'string' ? { id: x.id } : {}) }] : []).slice(0, 4)
+    if (tasks.length) return { text: `${text.slice(0, m.index).trimEnd()}\n\n${text.slice(m.index + m[0].length).trimStart()}`.trim(), tasks }
+  } catch {}
+  return { text, tasks: [] }
+}
+/** The same answer, with its handed-over tasks rewritten. */
+export const withTasks = (text: string, tasks: Task[]) => text.replace(SPLIT_BLOCK, m => `${m.startsWith('\n') ? '\n' : ''}\`\`\`split\n${JSON.stringify({ tasks })}\n\`\`\``)
+
 /** Splits an answer from the questions it ends with. `asking` is true while the block is still being written. */
 export function parseAsk(text: string): { text: string; questions: Question[]; asking: boolean } {
   const m = /(?:^|\n)[ \t]*```ask[ \t]*(?:\n|$)([\s\S]*)$/.exec(text); if (!m) return { text, questions: [], asking: false }

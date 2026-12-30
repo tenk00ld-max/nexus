@@ -22,11 +22,13 @@ const MIGRATIONS = [`
   alter table conversations add column source text;
   alter table conversations add column source_title text;
   alter table conversations add column source_count integer;
+`, `
+  alter table conversations add column temporary integer not null default 0;
 `]
 
 type Row = Record<string, any>
 const toMessage = (r: Row): Message => ({ id: r.id, seq: r.seq, conversationId: r.conversation_id, role: r.role, text: r.text, attachments: JSON.parse(r.attachments), model: r.model, status: r.status, error: r.error, createdAt: r.created_at, trace: r.trace ? JSON.parse(r.trace) : null })
-const toConversation = (r: Row): Conversation => ({ id: r.id, title: r.title, projectId: r.project_id, categoryId: r.category_id, pinned: !!r.pinned, updatedAt: r.updated_at })
+const toConversation = (r: Row): Conversation => ({ id: r.id, title: r.title, projectId: r.project_id, categoryId: r.category_id, pinned: !!r.pinned, updatedAt: r.updated_at, temporary: !!r.temporary })
 const toProject = (r: Row): Project => ({ id: r.id, name: r.name, notes: r.notes, folder: r.folder, canRead: !!r.can_read, canWrite: !!r.can_write, createdAt: r.created_at })
 
 export class Database {
@@ -39,7 +41,9 @@ export class Database {
     for (let v = at; v < MIGRATIONS.length; v++) this.db.exec(`begin; ${MIGRATIONS[v]} pragma user_version = ${v + 1}; commit`)
     // An answer that was being written when the app closed is kept as it was.
     this.db.exec("update messages set status = 'stopped' where status = 'streaming'")
+    this.forgetTemporary()
   }
+  forgetTemporary() { this.db.exec('delete from routes where conversation_id in (select id from conversations where temporary = 1); delete from conversations where temporary = 1') }
   private all(sql: string, ...a: any[]) { return this.db.prepare(sql).all(...a) as Row[] }
   private one(sql: string, ...a: any[]) { return this.db.prepare(sql).get(...a) as Row | undefined }
   private run(sql: string, ...a: any[]) { return this.db.prepare(sql).run(...a) }
@@ -48,12 +52,18 @@ export class Database {
   setting(key: string): unknown { const r = this.one('select value from settings where key = ?', key); return r && JSON.parse(r.value) }
   saveSetting(key: string, value: unknown) { this.run('insert into settings values (?, ?) on conflict (key) do update set value = excluded.value', key, JSON.stringify(value)) }
 
-  conversations() { return this.all('select * from conversations order by pinned desc, updated_at desc').map(toConversation) }
+  conversations() { return this.all('select * from conversations where temporary = 0 order by pinned desc, updated_at desc').map(toConversation) }
   conversation(id: string) { const r = this.one('select * from conversations where id = ?', id); if (!r) throw new Error('conversation-not-found'); return { ...toConversation(r), session: r.claude_session as string | null, seen: r.claude_seen as number } }
-  addConversation(title: string, projectId: string | null) { const id = randomUUID(); this.run('insert into conversations (id, title, project_id, updated_at) values (?, ?, ?, ?)', id, title, projectId, Date.now()); return this.conversation(id) }
+  addConversation(title: string, projectId: string | null, temporary = false) { const id = randomUUID(); this.run('insert into conversations (id, title, project_id, updated_at, temporary) values (?, ?, ?, ?, ?)', id, title, projectId, Date.now(), Number(temporary)); return this.conversation(id) }
   editConversation(id: string, p: { title?: string; projectId?: string | null; categoryId?: string | null; pinned?: boolean }) {
     const c = this.conversation(id)
     this.run('update conversations set title = ?, project_id = ?, category_id = ?, pinned = ? where id = ?', p.title?.trim().slice(0, 120) || c.title, p.projectId === undefined ? c.projectId : p.projectId, p.categoryId === undefined ? c.categoryId : p.categoryId, Number(p.pinned ?? c.pinned), id); return toConversation(this.one('select * from conversations where id = ?', id)!)
+  }
+  /** A copy of a conversation as it was at message number `seq`, that message included. */
+  copyConversation(id: string, seq: number, title: string) {
+    const c = this.conversation(id), to = this.addConversation(title.slice(0, 120), c.projectId, c.temporary).id; this.run('update conversations set category_id = ? where id = ?', c.categoryId, to)
+    this.run("insert into messages (id, conversation_id, role, text, attachments, model, status, error, created_at, trace) select lower(hex(randomblob(16))), ?, role, text, attachments, model, case status when 'streaming' then 'stopped' else status end, error, created_at, trace from messages where conversation_id = ? and seq <= ? order by seq", to, id, seq)
+    return toConversation(this.one('select * from conversations where id = ?', to)!)
   }
   /** The conversation copied from this Claude Code session, and what the person did to it since. */
   imported(source: string) {
@@ -79,7 +89,7 @@ export class Database {
   deleteConversation(id: string) { this.run('delete from conversations where id = ?', id); this.run('delete from routes where conversation_id = ?', id) }
   search(text: string) {
     const like = `%${text.replace(/[\\%_]/g, '\\$&')}%`
-    return this.all("select distinct c.id from conversations c left join messages m on m.conversation_id = c.id where c.title like ? escape '\\' or m.text like ? escape '\\'", like, like).map(r => r.id as string)
+    return this.all("select distinct c.id from conversations c left join messages m on m.conversation_id = c.id where c.temporary = 0 and (c.title like ? escape '\\' or m.text like ? escape '\\')", like, like).map(r => r.id as string)
   }
 
   message(id: string) { const r = this.one('select * from messages where id = ?', id); if (!r) throw new Error('file-gone'); return toMessage(r) }
@@ -90,6 +100,7 @@ export class Database {
     return toMessage(this.one('select * from messages where id = ?', id)!)
   }
   saveMessage(m: Message) { this.run('update messages set text = ?, model = ?, status = ?, error = ?, trace = ? where id = ?', m.text, m.model, m.status, m.error, m.trace && JSON.stringify(m.trace), m.id) }
+  rewriteMessage(id: string, text: string) { this.run('update messages set text = ? where id = ?', text, id) }
   deleteMessage(id: string) { this.run('delete from messages where id = ?', id) }
 
   categories(): Category[] { return this.all('select * from categories order by created_at').map(r => ({ id: r.id, name: r.name, color: r.color })) }

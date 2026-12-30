@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { lost, optimize, parseAsk, personText, recent, settle, TitleFilter, titleFrom } from '../src/index.ts'
+import { lost, optimize, parseAsk, parseSplit, withTasks, personText, recent, settle, TitleFilter, titleFrom } from '../src/index.ts'
 
 describe('titles', () => {
   it('names a conversation after what the person wrote, not what a program added', () => {
@@ -32,6 +32,15 @@ describe('questions', () => {
     expect(parseAsk('Hi\n```ask\n{"quest')).toEqual({ text: 'Hi', questions: [], asking: true })
     expect(parseAsk('Hi\n```ask\nnope\n```').text).toContain('nope'); expect(parseAsk('no block').questions).toEqual([])
   })
+})
+describe('tasks handed over', () => {
+  const block = '```split\n{"tasks":[{"title":"Crêpes","prompt":"Donne une recette de crêpes"},{"prompt":""},{"prompt":"Va"}]}\n```'
+  it('takes them out of the answer', () => {
+    expect(parseSplit(`Fait.\n\n${block}`)).toEqual({ text: 'Fait.', tasks: [{ title: 'Crêpes', prompt: 'Donne une recette de crêpes' }, { title: 'Va', prompt: 'Va' }] })
+    expect(parseSplit(`Fait.\n\n${block}\n\n\`\`\`ask\n{}\n\`\`\``).text).toMatch(/^Fait\.\n\n```ask/)
+  })
+  it('hides a block still being written and shows a broken one', () => { for (const t of ['Hi\n```split', 'Hi\n```split\n{"ta']) expect(parseSplit(t)).toEqual({ text: 'Hi', tasks: [] }); expect(parseSplit('Hi\n```split\nnope\n```').text).toContain('nope') })
+  it('remembers where each one went', () => { const { tasks } = parseSplit(block); expect(parseSplit(withTasks(`a\n${block}`, [{ ...tasks[0]!, id: 'x$&' }]))).toEqual({ text: 'a', tasks: [{ ...tasks[0], id: 'x$&' }] }) })
 })
 describe('rewriting', () => {
   it('puts back exact things a rewrite dropped', () => {

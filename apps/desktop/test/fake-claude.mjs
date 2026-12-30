@@ -5,6 +5,17 @@ import { join } from 'node:path'
 const a = process.argv.slice(2), opt = n => a[a.indexOf(n) + 1], say = o => console.log(JSON.stringify(o))
 if (a[0] === '--version') { console.log('9.9.9 (Claude Code)'); process.exit() }
 if (a[0] === 'auth') { console.log('{ "loggedIn": true, "subscriptionType": "max" }'); process.exit() }
+if (a[0] === 'plugin' || a[0] === 'mcp') {
+  // Keeps what was installed beside itself, so that a change can be seen afterwards. The real set-up is never touched.
+  const at = join(import.meta.dirname, 'fake-state.json'); let s; try { s = JSON.parse(readFileSync(at, 'utf8')) } catch { s = { plugins: { 'docs@official': true, 'emerald@synced': true }, servers: { docs: 'https://docs.example/mcp' } } }
+  const save = () => writeFileSync(at, JSON.stringify(s)), [group, what, id] = a
+  if (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, JSON.stringify({ args: a, text: '' }) + '\n')
+  if (group === 'plugin' && what === 'list') console.log(JSON.stringify({ installed: Object.entries(s.plugins).map(([id, enabled]) => ({ id, enabled, scope: 'user' })), available: [['docs', 'Write clear documents', 900], ['frontend-design', 'Distinctive interfaces that avoid the usual look', 1324406], ['playwright', 'Drive a real browser to test a page', 369627], ['code-review', 'Several reviewers look for bugs in a change', 483504], ['superpowers', 'A full way of working: plan, test, review', 1172374], ['skill-creator', 'Create and improve skills', 434110]].map(([name, description, installCount]) => ({ pluginId: `${name}@official`, name, description, marketplaceName: 'official', installCount, source: { source: 'url', url: `https://github.com/example/${name}.git` } })) }))
+  else if (group === 'plugin') { if (what === 'install') s.plugins[id] = true; if (what === 'uninstall') delete s.plugins[id]; if (what === 'enable' || what === 'disable') s.plugins[id] = what === 'enable'; save(); console.log('done') }
+  else if (what === 'list') console.log(['Checking MCP server health…', '', 'plugin:emerald:coffre: node server.js - ✔ Connected', ...Object.entries(s.servers).map(([n, u]) => `${n}: ${u} (HTTP) - ${n === 'docs' ? '✔ Connected' : '! Needs authentication'}`)].join('\n'))
+  else { if (what === 'add') s.servers[a.at(-2)] = a.at(-1); if (what === 'remove') delete s.servers[a.at(-1)]; save(); console.log('done') }
+  process.exit()
+}
 const text = JSON.parse(readFileSync(0, 'utf8')).message.content.at(-1).text
 const said = text.split('</earlier_conversation>').pop() // only what is new steers it
 if (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, JSON.stringify({ args: a, text }) + '\n')
@@ -24,6 +35,8 @@ const finish = (t, usage) => { delta(t); say({ type: 'result', is_error: false, 
 if (/^You turn a person/.test(opt('--system-prompt'))) finish(`## Goal\nBetter: ${/<message>\n([\s\S]*?)\n<\/message>/.exec(text)[1].slice(0, 60)}`)
 if (/^\/(context|compact|usage|recap)/.test(text)) finish(`native ${text}`)
 if (said.includes('ASK')) finish('<title>Star map colours</title>\n\nTwo details first.\n\n```ask\n{"questions":[{"question":"Which style?","options":["Sober","Wild"]},{"question":"Which parts?","options":["Menu","Footer"],"multi":true}]}\n```', { input_tokens: 1200, cache_read_input_tokens: 5000, output_tokens: 90 })
+if (said.includes('SPLIT')) finish('Done with the first one.\n\n```split\n{"tasks":[{"title":"Pancake recipe","prompt":"Give me a pancake recipe"},{"title":"Trip to Lyon","prompt":"Plan two days in Lyon"}]}\n```')
+if (said.includes('THINK')) { const e = event => say({ type: 'stream_event', event }); e({ type: 'content_block_start', content_block: { type: 'thinking' } }); e({ type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: 'I compare the two options first.' } }); if (tools.includes('WebSearch')) use('q', 'WebSearch', { query: 'weather in Lyon' }); finish('It will be sunny in Lyon.') }
 if (said.includes('SLOW')) { delta('first part'); await new Promise(r => setTimeout(r, 30000)) }
 say({ type: 'rate_limit_event', rate_limit_info: { unifiedWindows: { five_hour: { utilization: 0.08, resetsAt: 1798581000 }, seven_day: { utilization: 0.42, resetsAt: 1798653600 } } } })
 const reply = `This function reads the folder once and keeps the most recent file. It uses only Node.

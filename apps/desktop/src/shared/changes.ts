@@ -2,6 +2,14 @@ import type { News } from './api.ts'
 
 /** Newest first. Written for people, shown once after an update. Add an entry with every version. */
 export const CHANGES: News[] = [
+  { version: '0.8.0', items: [
+    ['New model menu: the newest Claude first, arrows to go back to an older version, and the effort just below.', 'Nouveau menu des modèles : les derniers Claude en premier, des flèches pour prendre une ancienne version, et l’effort juste en dessous.'],
+    ['Change the subject and NEXUS opens another conversation by itself. You can turn this off in Settings.', 'Tu parles d’autre chose ? NEXUS ouvre tout seul une autre discussion. Ça se coupe dans Réglages.'],
+    ['Integrations is now a place to look for skills, plugins and connectors, and to add them in one click. Signing in to Claude has its own page.', 'Intégrations sert maintenant à chercher des skills, des plugins et des connecteurs, et à les ajouter d’un clic. La connexion à Claude a sa propre page.'],
+    ['Claude can search the web, read PDFs, and shows what it thought and did.', 'Claude peut chercher sur le web, lire des PDF, et montre ce qu’il a pensé et fait.'],
+    ['Edit a message you sent, continue in a copy, open a temporary conversation, preview a page without leaving NEXUS.', 'Modifie un message envoyé, continue dans une copie, ouvre une discussion temporaire, vois l’aperçu d’une page sans quitter NEXUS.'],
+    ['Your plan is found by itself.', 'Ton abonnement est trouvé tout seul.']
+  ] },
   { version: '0.7.1', items: [
     ['A Claude Code conversation you deleted stays deleted, even after “Erase everything”.', 'Une discussion de Claude Code que tu as supprimée ne revient plus, même après « Tout effacer ».'],
     ['A message that starts with /, like “/copy this file…”, now reaches Claude.', 'Un message qui commence par /, comme « /copy ce fichier… », arrive maintenant à Claude.'],

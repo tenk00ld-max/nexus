@@ -22,13 +22,14 @@ const watch = () => { p.setDefaultTimeout(process.env.CI ? 45000 : 8000); p.on('
 const shot = async n => { if (shots) await p.screenshot({ path: join(shots, `${n}.png`) }) }
 const go = async n => { await p.getByRole('button', { name: /^Menu (and settings|et réglages)$/ }).click(); await p.getByRole('navigation').getByRole('button', { name: n, exact: true }).click(); await p.getByRole('navigation').waitFor({ state: 'detached' }) }
 const pick = async (list, name) => { await p.getByRole('combobox', { name: list, exact: true }).click(); await p.getByRole('option', { name }).click() }
+const model = async name => { await p.getByRole('button', { name: /^Model: / }).click(); await p.getByRole('group', { name: 'Model' }).getByRole('button', { name }).click() }
 const step = async (name, f) => { try { await f(); console.log('ok  ', name) } catch (e) { await shot('failure').catch(() => {}); console.error('FAIL', name); throw e } }
 const box = () => p.getByRole('textbox', { name: 'Write a message' })
 try {
   await step('opens on an empty workspace, both AIs found', async () => {
     await p.getByText('What are we working on?').waitFor(); await p.evaluate(u => window.nexus.saveSettings({ ollamaUrl: u }), `http://127.0.0.1:${server.address().port}`)
     const claude = (await p.evaluate(() => window.nexus.status())).find(s => s.id === 'claude-code'); assert.match(claude.version ?? '', /9\.9\.9/, 'the stand-in must answer, never the real Claude Code')
-    await p.reload(); await go('Integrations'); await p.getByText('Connected').nth(1).waitFor(); await shot('integrations'); await go('Workspace'); await p.waitForTimeout(1500); await shot('empty')
+    await p.reload(); await go('Claude'); await p.getByText('Connected').nth(1).waitFor(); await shot('claude'); await go('Workspace'); await p.waitForTimeout(1500); await shot('empty')
   })
   await step('Prompt OP rewrites, shows the original and gives it back', async () => {
     await p.evaluate(async () => window.nexus.saveSettings({ promptOp: { ...(await window.nexus.settings()).promptOp, engine: 'templates' } })); await p.reload()
@@ -43,10 +44,10 @@ try {
     assert.equal(await p.locator('article').count(), 1); await p.locator('pre code').getByText('newest').first().waitFor(); await p.getByText('42 %').waitFor(); await shot('answer')
   })
   await step('answers again in place, with a chosen model', async () => {
-    await pick('Model', /^llama3.2:3b/); await p.getByRole('button', { name: 'Answer again' }).click(); await p.getByText('Bonjour from the local model.').waitFor(); assert.equal(await p.locator('article').count(), 1)
+    await model(/^llama3.2:3b/); await p.getByRole('button', { name: 'Answer again' }).click(); await p.getByText('Bonjour from the local model.').waitFor(); assert.equal(await p.locator('article').count(), 1)
   })
   await step('explains a failure and keeps the question', async () => {
-    await pick('Model', /^Claude Opus 5\.6/); await box().fill('FAIL now'); await box().press('Enter'); await p.getByText('Claude Code is signed out').waitFor(); await p.getByText('FAIL now').waitFor()
+    await model(/^Claude Opus 5\.6/); await box().fill('FAIL now'); await box().press('Enter'); await p.getByText('Claude Code is signed out').waitFor(); await p.getByText('FAIL now').waitFor()
   })
   await step('stops an answer and keeps its beginning', async () => {
     await box().fill('SLOW please'); await box().press('Enter'); await p.getByText('first part').waitFor(); await p.getByRole('button', { name: 'Stop' }).click(); await p.getByText('Stopped', { exact: true }).waitFor()
@@ -61,7 +62,7 @@ try {
   })
   await step('shows where Claude works, what it used and what it made', async () => {
     const side = () => p.getByRole('complementary', { name: 'Behind the work' })
-    await go('Integrations'); await p.locator('label', { hasText: 'Use my skills' }).click(); await p.locator('label', { hasText: 'Use my connectors' }).click(); await p.waitForTimeout(200)
+    await go('Claude'); await p.locator('label', { hasText: 'Use my skills' }).click(); await p.locator('label', { hasText: 'Use my connectors' }).click(); await p.waitForTimeout(200)
     const work = join(shots ? tmpdir() : dir, 'star-map'); mkdirSync(work, { recursive: true }); await app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }) }, work)
     await go('Projects'); await p.getByRole('button', { name: 'Choose a folder' }).click(); await p.locator('label', { hasText: 'create and change files' }).click(); await p.waitForTimeout(200); await p.getByRole('button', { name: 'Start a conversation' }).click()
     await box().fill('Make me a star map page'); await box().press('Enter'); await side().getByText('Star map.html').waitFor(); await side().getByText('site.html').waitFor(); await side().getByText('Claude Code 9.9.9').waitFor(); await side().getByText('docs', { exact: true }).first().waitFor()
@@ -81,7 +82,7 @@ try {
   })
   await step('blocks a model everywhere', async () => {
     await go('Settings'); await p.getByRole('tab', { name: 'Models and router' }).click(); await p.waitForTimeout(200); await shot('models'); await p.getByRole('row', { name: /Claude Opus/ }).locator('label').click(); await go('Workspace')
-    await p.getByRole('combobox', { name: 'Model', exact: true }).click(); await p.getByRole('option', { name: /Sonnet 5\.6/ }).waitFor(); assert.equal(await p.getByRole('option', { name: /Opus 5\.6/ }).count(), 0); await p.keyboard.press('Escape')
+    await p.getByRole('button', { name: /^Model: / }).click(); const menu = p.getByRole('group', { name: 'Model' }); await menu.getByRole('button', { name: /Sonnet 5\.6/ }).waitFor(); assert.equal(await menu.getByRole('button', { name: /Opus 5\.6/ }).count(), 0); await menu.getByRole('button', { name: /Opus 5\.5/ }).waitFor(); await p.keyboard.press('Escape')
   })
   await step('changes and saves a theme', async () => {
     await go('Settings'); await p.getByRole('tab', { name: 'Studio' }).click(); await shot('studio'); await p.getByRole('button', { name: 'Daylight', exact: true }).click(); await p.waitForTimeout(300); await shot('studio-light')
@@ -104,12 +105,40 @@ try {
   await step('commands, colour wheel, questions and search', async () => {
     await go('Workspace'); await p.getByRole('button', { name: 'New conversation' }).click(); await p.evaluate(async () => window.nexus.saveSettings({ promptOp: { ...(await window.nexus.settings()).promptOp, engine: 'claude' } })); await p.reload()
     await box().pressSequentially('a button /col'); await p.getByRole('option', { name: /^\/color/ }).waitFor(); await p.keyboard.press('Enter'); await p.getByLabel('Colour code').fill('#a34dff'); await p.getByRole('button', { name: 'Insert #A34DFF' }).click(); assert.equal(await box().inputValue(), 'a button #A34DFF ')
-    await p.getByRole('button', { name: 'Prompt OP' }).click(); assert.equal(await box().evaluate(e => e.readOnly), true, 'nothing typed while it is rewritten may be lost'); await p.waitForFunction(() => /Better: a button #A34DFF/.test(document.querySelector('textarea').value)); await box().fill('/copy this file'); await p.keyboard.press('Enter'); await p.locator('.sent', { hasText: '/copy this file' }).waitFor(); await p.getByRole('button', { name: 'Stop', exact: true }).waitFor({ state: 'detached' }); await p.getByRole('button', { name: 'New conversation' }).click()
+    const locked = p.getByRole('button', { name: 'Prompt OP' }).evaluate(async b => { b.click(); await new Promise(requestAnimationFrame); return document.querySelector('textarea').readOnly }); assert.equal(await locked, true, 'nothing typed while it is rewritten may be lost'); await p.waitForFunction(() => /Better: a button #A34DFF/.test(document.querySelector('textarea').value)); await box().fill('/copy this file'); await p.keyboard.press('Enter'); await p.locator('.sent', { hasText: '/copy this file' }).waitFor(); await p.getByRole('button', { name: 'Stop', exact: true }).waitFor({ state: 'detached' }); await p.getByRole('button', { name: 'New conversation' }).click()
     await box().fill('/concise '); await p.getByRole('option', { name: /^Brief/ }).click(); assert.equal(await p.evaluate(async () => (await window.nexus.settings()).concise), 'on')
     await box().fill('ASK me'); await p.keyboard.press('Enter'); await p.getByRole('button', { name: 'Wild' }).click(); await shot('questions'); await p.getByRole('button', { name: 'Answer', exact: true }).click(); await p.getByText('→ Wild').waitFor()
     await p.getByRole('button', { name: 'Star map colours' }).first().waitFor(); await p.getByRole('button', { name: 'Stop', exact: true }).waitFor({ state: 'detached' })
     await box().fill('/context'); await p.keyboard.press('Enter'); await p.getByText('native /context').waitFor()
     await p.keyboard.press('Control+k'); await p.keyboard.type('star map'); await p.getByRole('option', { name: /Star map colours/ }).waitFor(); await p.keyboard.press('Escape'); await p.getByRole('dialog').waitFor({ state: 'detached' }); assert.equal(await box().evaluate(e => e === document.activeElement), true, 'the search gives the keyboard back')
+  })
+  await step('picks a version and an effort', async () => {
+    const button = () => p.getByRole('button', { name: /^Model: / }), menu = p.getByRole('group', { name: 'Model' }); await p.getByRole('button', { name: 'New conversation' }).click(); await button().click()
+    await menu.getByRole('button', { name: 'Claude Sonnet: older version' }).click(); await menu.getByRole('button', { name: 'Claude Sonnet 5.5' }).waitFor(); await menu.getByRole('radio', { name: 'Very high' }).click(); await p.waitForTimeout(200); await shot('models-menu'); assert.equal(await button().getAttribute('aria-label'), 'Model: Claude Sonnet 5.5, Very high')
+    await menu.getByRole('button', { name: 'Claude Sonnet 5.5' }).focus(); await p.keyboard.press('ArrowRight'); await menu.getByRole('button', { name: 'Claude Sonnet 5.6' }).waitFor(); await p.keyboard.press('ArrowLeft'); await p.keyboard.press('ArrowLeft'); await menu.getByRole('button', { name: 'Claude Sonnet 5', exact: true }).waitFor(); await p.keyboard.press('Escape'); await menu.waitFor({ state: 'detached' })
+    await box().fill('hello'); await p.keyboard.press('Enter'); await p.getByRole('button', { name: 'Answer again' }).waitFor(); const { args } = JSON.parse(readFileSync(join(dir, 'log'), 'utf8').trim().split('\n').at(-1)); assert.equal(args[args.indexOf('--model') + 1], 'claude-sonnet-5'); assert.equal(args[args.indexOf('--effort') + 1], 'xhigh'); await p.evaluate(() => window.nexus.saveSettings({ effort: 'auto' }))
+  })
+  await step('gives unrelated tasks their own conversation', async () => {
+    await p.getByRole('button', { name: 'New conversation' }).click(); await box().fill('SPLIT these'); await p.keyboard.press('Enter'); const card = p.getByRole('group', { name: /own conversation/ }); await card.getByText('Opened in their own conversation').waitFor(); assert.equal(await p.getByText('```split').count(), 0); await p.waitForTimeout(300); await shot('split')
+    await card.getByRole('button', { name: 'Open' }).first().click(); await p.locator('.sent', { hasText: 'Give me a pancake recipe' }).waitFor()
+  })
+  await step('shows what Claude did, edits, copies and forgets', async () => {
+    await p.getByRole('button', { name: 'New conversation' }).click(); await box().fill('THINK about it'); await p.keyboard.press('Enter'); await p.getByText('Thought about it, 1 action').click(); await p.getByText('I compare the two options first.').waitFor(); await p.getByText('Searches the web: weather in Lyon').waitFor(); await shot('thinking')
+    await p.locator('.sent').hover(); await p.getByRole('button', { name: 'Edit the message' }).click(); await p.getByRole('textbox', { name: 'Edit the message' }).fill('THINK better'); await p.getByText('The answers after it will be replaced.').waitFor(); await shot('edit'); await p.keyboard.press('Enter'); await p.locator('.sent', { hasText: 'THINK better' }).waitFor(); await p.getByRole('button', { name: 'Answer again' }).waitFor(); assert.equal(await p.locator('article').count(), 1)
+    const count = async () => (await p.evaluate(() => window.nexus.conversations())).length, before = await count(); await p.getByRole('button', { name: 'Continue in a copy from here' }).click(); await p.locator('header', { hasText: '(copy)' }).waitFor(); assert.equal(await count(), before + 1)
+    await p.getByRole('button', { name: 'New conversation' }).click(); await p.getByRole('button', { name: 'Make it temporary' }).click(); await p.waitForTimeout(500); await shot('temporary'); await box().fill('hidden words'); await p.keyboard.press('Enter'); await p.getByRole('button', { name: 'Answer again' }).waitFor(); assert.equal(await count(), before + 1); await p.getByRole('button', { name: 'New conversation' }).click(); await p.waitForTimeout(200); assert.deepEqual(await p.evaluate(() => window.nexus.searchConversations('hidden words')), [])
+  })
+  await step('previews a page in a closed frame', async () => {
+    await p.getByRole('button', { name: 'New conversation' }).click(); await box().fill('MAKE a page'); await p.keyboard.press('Enter'); await p.locator('article').getByRole('button', { name: 'Preview' }).click(); const f = p.frameLocator('iframe'); await f.getByRole('heading', { name: 'Stars' }).waitFor(); await shot('preview')
+    const inside = p.frames().find(x => x.url().startsWith('nexus-page:')); assert.deepEqual(await inside.evaluate(async () => [typeof window.nexus, await fetch('https://example.com').then(() => 'open', () => 'closed'), origin]), ['undefined', 'closed', 'null']); await p.getByRole('dialog').getByRole('button', { name: 'Close' }).click(); await p.locator('iframe').waitFor({ state: 'detached' })
+  })
+  await step('finds, installs and removes a plugin and a connector', async () => {
+    const answer = n => app.evaluate(({ dialog }, n) => { dialog.showMessageBox = async (_w, o) => { globalThis.asked = o; return { response: n } } }, n)
+    await go('Integrations'); await p.getByRole('button', { name: 'Install frontend-design' }).waitFor(); await shot('integrations'); await p.getByRole('searchbox').fill('browser'); await p.getByRole('button', { name: 'Install frontend-design' }).waitFor({ state: 'detached' })
+    await answer(0); await p.getByRole('button', { name: 'Install playwright' }).click(); await p.waitForTimeout(400); assert.match(await app.evaluate(() => globalThis.asked.detail), /run programs on this PC/); await p.getByRole('button', { name: 'Install playwright' }).waitFor()
+    await answer(1); await p.getByRole('button', { name: 'Install playwright' }).click(); await p.getByRole('button', { name: 'Install playwright' }).waitFor({ state: 'detached' }); await p.getByRole('radio', { name: 'Installed' }).click(); await p.getByRole('searchbox').fill(''); await p.getByRole('button', { name: 'Remove playwright' }).waitFor()
+    await p.getByRole('radio', { name: 'Connectors' }).click(); await p.getByRole('button', { name: 'Add Notion' }).waitFor(); await shot('connectors'); await p.getByRole('button', { name: 'Add Notion' }).click(); await p.getByRole('button', { name: 'Sign in Notion' }).waitFor(); await shot('installed'); assert.ok((await p.evaluate(() => window.nexus.settings())).claude.allowed.includes('notion'))
+    await p.getByRole('button', { name: 'Remove Notion' }).click(); await p.getByRole('button', { name: 'Remove Notion' }).waitFor({ state: 'detached' }); await p.getByRole('button', { name: 'Remove playwright' }).click(); await p.getByRole('button', { name: 'Remove playwright' }).waitFor({ state: 'detached' }); assert.ok(!(await p.evaluate(() => window.nexus.settings())).claude.allowed.includes('notion')); await go('Workspace')
   })
   await step('the window cannot reach Node or the web', async () => {
     assert.deepEqual(await p.evaluate(() => [typeof require, typeof process]), ['undefined', 'undefined']); await assert.rejects(p.evaluate(() => fetch('https://example.com'))); await assert.rejects(p.evaluate(() => window.nexus.saveSettings({ claudePath: 'x' })))
@@ -117,7 +146,7 @@ try {
   })
   await step('remembers everything after a restart', async () => {
     await app.close(); const db = new DatabaseSync(join(dir, 'data', 'nexus.db')); db.exec(`update settings set value = '"0.2.1"' where key = 'seenVersion'`); db.close()
-    app = await launch(); p = await app.firstWindow(); watch(); await p.getByRole('dialog').getByText('What is new in 0.7.1').waitFor(); await p.waitForTimeout(400); await shot('news'); await p.getByRole('button', { name: 'Got it' }).click(); await p.reload(); await p.waitForTimeout(700); assert.equal(await p.getByRole('dialog').count(), 0); await p.getByText('What are we working on?').waitFor(); await p.getByRole('button', { name: /^Write a TypeScript/ }).waitFor()
+    app = await launch(); p = await app.firstWindow(); watch(); await p.getByRole('dialog').getByText('What is new in 0.8.0').waitFor(); await p.waitForTimeout(400); await shot('news'); await p.getByRole('button', { name: 'Got it' }).click(); await p.reload(); await p.waitForTimeout(700); assert.equal(await p.getByRole('dialog').count(), 0); await p.getByText('What are we working on?').waitFor(); await p.getByRole('button', { name: /^Write a TypeScript/ }).waitFor()
     assert.equal(await p.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(242, 242, 242)'); await go('Settings'); await p.getByRole('tab', { name: 'Studio' }).click(); await p.getByRole('button', { name: 'Nexus', exact: true }).click(); await p.getByRole('tab', { name: 'General' }).click(); await p.getByRole('radio', { name: 'Français' }).click(); await p.getByText('Réglages').first().waitFor()
   })
   await step('fits a small window', async () => {

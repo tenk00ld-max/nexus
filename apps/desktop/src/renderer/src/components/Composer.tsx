@@ -1,11 +1,12 @@
 import { ASKS, CONCISE, optimize, MODES, type Mode, type Optimized, type Route } from '@nexus/core'
-import { ArrowUp, FileText, MessageCircleQuestion, Paperclip, Sparkle, Square, X, Zap } from 'lucide-react'
+import { ArrowUp, FileText, Globe, MessageCircleQuestion, Paperclip, Sparkle, Square, X, Zap } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { Attachment } from '../../../shared/api.ts'
 import { commandNamed, runTyped, slashAt } from '../commands.ts'
 import { useT, type Key } from '../i18n.ts'
 import { api, fail, save, send, setDraft, useDraft, useNexus } from '../store.ts'
 import { ColorWheel } from './ColorWheel.tsx'
+import { ModelMenu } from './ModelMenu.tsx'
 import { Pop, Select } from './Pop.tsx'
 import { SlashMenu } from './SlashMenu.tsx'
 import { WorkFolder } from './WorkFolder.tsx'
@@ -14,6 +15,7 @@ import { Button, Icon } from './ui.tsx'
 const base64 = (b: ArrayBuffer) => new Promise<string>(ok => { const r = new FileReader(); r.onload = () => ok((r.result as string).split(',')[1] ?? ''); r.readAsDataURL(new Blob([b])) })
 async function read(f: File): Promise<Attachment> {
   if (/^image\/(png|jpeg|gif|webp)$/.test(f.type)) { if (f.size > 5_000_000) throw new Error('file-too-large'); return { name: f.name, kind: 'image', mime: f.type, data: await base64(await f.arrayBuffer()) } }
+  if (f.type === 'application/pdf') { if (f.size > 10_000_000) throw new Error('file-too-large'); return { name: f.name, kind: 'pdf', mime: f.type, data: await base64(await f.arrayBuffer()) } }
   if (f.size > 400_000) throw new Error('file-too-large')
   try { const data = new TextDecoder('utf-8', { fatal: true }).decode(await f.arrayBuffer()); if (data.includes('\0')) throw 0; return { name: f.name, kind: 'text', mime: f.type || 'text/plain', data } } catch { throw new Error('unreadable-file') }
 }
@@ -23,12 +25,12 @@ export function Composer({ busy }: { busy: boolean }) {
   const t = useT(), d = useDraft(), { models, pickedModel, active, projectId, settings } = useNexus(), { mode, engine } = settings.promptOp
   const box = useRef<HTMLTextAreaElement>(null), file = useRef<HTMLInputElement>(null)
   const [route, setRoute] = useState<Route | null>(null), [report, setReport] = useState<Pick<Optimized, 'changes' | 'ambiguities' | 'tokensBefore' | 'tokensAfter'> | null>(null), [showOriginal, setShow] = useState(false), [working, setWorking] = useState(false)
-  const hasImages = d.attachments.some(a => a.kind === 'image'), full = !!d.text.trim() || d.attachments.length > 0
+  const hasImages = d.attachments.some(a => a.kind === 'image'), hasPdf = d.attachments.some(a => a.kind === 'pdf'), full = !!d.text.trim() || d.attachments.length > 0
 
   useEffect(() => { const el = box.current!; el.style.height = '0'; el.style.height = `${Math.min(el.scrollHeight, innerHeight * 0.4)}px` }, [d.text])
   useEffect(() => { box.current?.focus(); setReport(null); setShow(false) }, [active])
   useEffect(() => { if (!d.text) { setReport(null); setShow(false) } }, [d.text])
-  useEffect(() => { let on = true; const id = setTimeout(() => { api.previewRoute(d.text, pickedModel, hasImages).then(r => { if (on) setRoute(r) }, () => {}) }, 180); return () => { on = false; clearTimeout(id) } }, [d.text, pickedModel, hasImages, models, settings.router])
+  useEffect(() => { let on = true; const id = setTimeout(() => { api.previewRoute(d.text, pickedModel, hasImages, hasPdf).then(r => { if (on) setRoute(r) }, () => {}) }, 180); return () => { on = false; clearTimeout(id) } }, [d.text, pickedModel, hasImages, hasPdf, models, settings.router])
 
   const improve = async (m: Mode) => {
     const source = d.original ?? d.text; if (!source.trim() || working) return // always from the original, so styles can be compared
@@ -82,10 +84,11 @@ export function Composer({ busy }: { busy: boolean }) {
       <div data-perch="3" className="see flex rounded-ctl border border-line bg-surface">
         <button type="button" aria-pressed={settings.concise !== 'off'} aria-label={`${t('concise')}: ${t(`cc.${settings.concise}`)}`} title={`${t('concise')}: ${t(`cc.${settings.concise}`)}. ${t(`ccn.${settings.concise}`)}`} onClick={() => save({ concise: CONCISE[(CONCISE.indexOf(settings.concise) + 1) % CONCISE.length]! })} className={`press flex items-center gap-1.5 px-2.5 py-1.5 text-[0.9rem] ${settings.concise === 'off' ? 'text-muted hover:text-text' : 'text-accent'}`}><Zap size={15} fill={settings.concise === 'max' ? 'currentColor' : 'none'} />{settings.concise !== 'off' && t(`cc.${settings.concise}`)}</button>
         <button type="button" aria-pressed={settings.asks !== 'off'} aria-label={`${t('asks')}: ${t(`as.${settings.asks}`)}`} title={`${t('asks')}: ${t(`as.${settings.asks}`)}. ${t(`asn.${settings.asks}`)}`} onClick={() => save({ asks: ASKS[(ASKS.indexOf(settings.asks) + 1) % ASKS.length]! })} className={`press flex items-center gap-1.5 border-l border-line px-2.5 py-1.5 text-[0.9rem] ${settings.asks === 'off' ? 'text-muted hover:text-text' : 'text-accent'}`}><MessageCircleQuestion size={15} />{settings.asks === 'first' && t('as.first')}</button>
+        <button type="button" aria-pressed={settings.web} aria-label={t('web')} title={`${t('web')}: ${t(settings.web ? 'webOn' : 'webOff')}`} onClick={() => save({ web: !settings.web })} className={`press border-l border-line px-2.5 py-1.5 ${settings.web ? 'text-accent' : 'text-muted hover:text-text'}`}><Globe size={15} /></button>
       </div>
       <div className="flex min-w-0 flex-1 items-center justify-end gap-2.5 text-[0.9rem] text-muted">
         <span className={`truncate ${route && !pickedModel && full ? 'see rounded-ctl bg-surface px-2.5 py-1' : ''}`} aria-live="polite">{route && !pickedModel && full && `${t(`t.${route.classification.task}` as Key)}: ${route.model.name}, ${t(`r.${route.reasons[0]}` as Key)}`}</span>
-        <span data-perch="3" className="see flex min-w-0 max-w-52 rounded-ctl border border-line bg-surface"><Select label={t('model')} align="end" value={pickedModel ?? ''} onChange={v => useNexus.setState({ pickedModel: v || null })} className="min-w-0 px-2.5 py-1.5 text-text" options={[{ id: '', name: settings.router.enabled ? t('auto') : route?.model.name ?? t('auto'), note: settings.router.enabled ? t('autoNote') : undefined }, ...models.filter(m => !settings.router.blocked.includes(m.id)).map(m => ({ id: m.id, name: m.name, note: m.local ? t('onThisPC') : `${t('quality')} ${m.quality}/5, ${t('speed').toLowerCase()} ${m.speed}/5` }))]} /></span>
+        <ModelMenu routed={route?.model.name} />
       </div>
     </div>
     {d.original !== null && report && <div data-perch="4" className="rise frame mb-2 px-4 py-2.5 text-[0.9rem]">

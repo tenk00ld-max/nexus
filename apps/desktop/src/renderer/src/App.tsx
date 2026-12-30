@@ -5,12 +5,14 @@ import { BuddyLayer } from './components/BuddyLayer.tsx'
 import { Gear } from './components/Gear.tsx'
 import { Launch } from './components/Launch.tsx'
 import { Palette } from './components/Palette.tsx'
+import { Preview } from './components/Work.tsx'
 import { Secret } from './components/Secret.tsx'
 import { Icon } from './components/ui.tsx'
 import { explain, useT, type Key } from './i18n.ts'
 import { load, open, useNexus } from './store.ts'
 import { forgetWallpaper, paintWallpaper } from './wallpaper.ts'
 import { Agents } from './views/Agents.tsx'
+import { Claude } from './views/Claude.tsx'
 import { Integrations } from './views/Integrations.tsx'
 import { Projects } from './views/Projects.tsx'
 import { SettingsView } from './views/Settings.tsx'
@@ -45,9 +47,10 @@ function Shell() {
     {buddy.enabled && <BuddyLayer />}
     {home ? <main className="h-full"><Workspace /></main> : <div className="flex h-full flex-col">
       <header className="drag chrome flex h-13 shrink-0 items-center gap-1 px-3"><button type="button" onClick={() => useNexus.setState({ view: 'workspace' })} className="back frame flex h-8 items-center gap-2 px-3 text-[0.93rem] text-muted transition-colors hover:text-text"><ArrowLeft size={16} />{t('workspace')}</button><Gear /></header>
-      <main key={view} className="arrive min-h-0 flex-1">{view === 'agents' ? <Agents /> : view === 'projects' ? <Projects /> : view === 'integrations' ? <Integrations /> : view === 'settings' ? <SettingsView /> : <Later title={view} text={`${view}Later`} />}</main></div>}
+      <main key={view} className="arrive min-h-0 flex-1">{view === 'agents' ? <Agents /> : view === 'projects' ? <Projects /> : view === 'claude' ? <Claude /> : view === 'integrations' ? <Integrations /> : view === 'settings' ? <SettingsView /> : <Later title={view} text={`${view}Later`} />}</main></div>}
     <Launch />
     <Palette />
+    <Preview />
     <Secret />
     {problem && <div role="alert" className="rise absolute right-4 bottom-4 z-30 flex max-w-md items-start gap-3 rounded-card border border-accent/50 bg-solid/90 backdrop-blur-xl py-3 pr-2 pl-4 shadow-2xl"><div>{problem.text}{problem.detail && <p className="text-[0.88rem] text-muted">{problem.detail}</p>}</div><Icon label={t('close')} onClick={() => useNexus.setState({ notice: null })}><X size={15} /></Icon></div>}
   </div>

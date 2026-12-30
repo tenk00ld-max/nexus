@@ -5,7 +5,7 @@ import type { Model } from '@nexus/core'
 
 declare global { interface Window { nexus: RemoteApi } }
 export const api = window.nexus
-export type View = 'workspace' | 'agents' | 'brain' | 'emerald' | 'projects' | 'skills' | 'integrations' | 'settings'
+export type View = 'workspace' | 'agents' | 'brain' | 'emerald' | 'projects' | 'claude' | 'integrations' | 'settings'
 export interface Draft { text: string; attachments: Attachment[]; original: string | null }
 const EMPTY: Draft = { text: '', attachments: [], original: null }
 
@@ -20,10 +20,14 @@ interface State {
   summon?: boolean
   /** The Ctrl+K search is open. */
   palette?: boolean
+  /** The next conversation, or the open one, is never listed and goes when it is left. */
+  temporary: boolean
+  /** A page Claude made, shown over everything. */
+  preview: { html: string; name: string } | null
   /** What the buddy acts out. */
   mood: Mood
 }
-export const useNexus = create<State>(() => ({ ready: false, view: 'workspace', settings: null as unknown as Settings, models: [], status: null, usage: [], conversations: [], categories: [], projects: [], active: null, projectId: null, messages: [], drafts: {}, pickedModel: null, notice: null, update: null, history: localStorage.folded !== '1' && innerWidth > 900, mood: 'free' }))
+export const useNexus = create<State>(() => ({ ready: false, view: 'workspace', settings: null as unknown as Settings, models: [], status: null, usage: [], conversations: [], categories: [], projects: [], active: null, projectId: null, messages: [], drafts: {}, pickedModel: null, notice: null, update: null, history: localStorage.folded !== '1' && innerWidth > 900, temporary: false, preview: null, mood: 'free' }))
 useNexus.subscribe((s, was) => { if (s.history !== was.history) localStorage.folded = s.history ? '0' : '1' })
 const { setState: set, getState: get } = useNexus
 
@@ -46,16 +50,20 @@ export async function load() {
   const [settings, conversations, categories, projects] = await Promise.all([api.settings(), api.conversations(), api.categories(), api.projects()])
   kept = settings.theme; set({ settings, conversations, categories, projects, ready: true, update: await api.updateState() }); void refreshAIs()
 }
-export async function open(id: string | null, projectId: string | null = null) {
-  set({ active: id, view: 'workspace', messages: [], projectId: id ? get().conversations.find(c => c.id === id)?.projectId ?? null : projectId })
+/** The plan as Claude Code names it, with a capital. */
+export const planName = (plan: string) => plan[0]!.toUpperCase() + plan.slice(1)
+
+export async function open(id: string | null, projectId: string | null = null, temporary = false) {
+  const was = get(); if (was.temporary && was.active && was.active !== id) void api.deleteConversation(was.active).catch(() => {})
+  set({ temporary, active: id, view: 'workspace', messages: [], projectId: id && !temporary ? get().conversations.find(c => c.id === id)?.projectId ?? null : projectId })
   if (id) { const messages = await api.messages(id); if (get().active === id) set({ messages }) }
 }
 export async function send() {
-  const { active, drafts, projectId, pickedModel } = get(), d = drafts[active ?? ''] ?? EMPTY; if (!d.text.trim() && !d.attachments.length) return
+  const { active, drafts, projectId, pickedModel, temporary } = get(), d = drafts[active ?? ''] ?? EMPTY; if (!d.text.trim() && !d.attachments.length) return
   setDraft(EMPTY)
   try {
-    const { conversationId } = await api.send({ conversationId: active, projectId, text: d.text, attachments: d.attachments, model: pickedModel })
-    const conversations = await api.conversations(); set({ conversations }); if (!active && get().active === null) await open(conversationId)
+    const { conversationId } = await api.send({ conversationId: active, projectId, text: d.text, attachments: d.attachments, model: pickedModel, temporary })
+    const conversations = await api.conversations(); set({ conversations }); if (!active && get().active === null) await open(conversationId, projectId, temporary)
   } catch (e) { setDraft(d, active ?? ''); fail(e) } // the message is never lost
 }
 /** Sends a text as it is, beside whatever is being typed. */
@@ -74,7 +82,7 @@ api.onEvent(e => {
   if (e.type === 'delta') { if (s.mood !== 'write') set({ mood: 'write' }) } else if (e.type === 'message' && e.message.role === 'assistant') set({ mood: ({ streaming: e.message.text ? 'write' : 'think', done: 'happy', error: 'sad', stopped: 'free' } as const)[e.message.status] })
   if (e.type === 'trace') { if (e.conversationId === s.active) set({ messages: s.messages.map(m => m.id === e.messageId ? { ...m, trace: e.trace } : m) }); return }
   if (e.type === 'usage') set({ usage: e.usage })
-  else if (e.type === 'conversations') void api.conversations().then(conversations => { set({ conversations }); const a = get().active; if (a && !conversations.some(c => c.id === a)) void open(null) })
+  else if (e.type === 'conversations') void api.conversations().then(conversations => { set({ conversations }); const a = get().active; if (a && !get().temporary && !conversations.some(c => c.id === a)) void open(null) })
   else if (e.type === 'update') set({ update: e.update })
   else if (e.type === 'conversation') { set({ conversations: [e.conversation, ...s.conversations.filter(c => c.id !== e.conversation.id)].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt) }); if (s.settings.theme.sounds) chime() }
   else if (e.type === 'delta') { if (e.conversationId === s.active) set({ messages: s.messages.map(m => m.id === e.messageId ? { ...m, text: m.text + e.text } : m) }) }

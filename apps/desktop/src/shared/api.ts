@@ -1,6 +1,6 @@
-import type { Asks, Concise, Engine, Mode, Model, Personality, Priority, ProviderId, Route, Theme } from '@nexus/core'
+import type { Asks, Concise, Effort, Engine, Mode, Model, Personality, Priority, ProviderId, Route, Split, Theme } from '@nexus/core'
 
-export interface Attachment { name: string; kind: 'text' | 'image'; mime: string; /** Text, or base64 for a picture. */ data: string }
+export interface Attachment { name: string; kind: 'text' | 'image' | 'pdf'; mime: string; /** Text, or base64 for a picture or a PDF. */ data: string }
 export interface Message {
   id: string; seq: number; conversationId: string; role: 'user' | 'assistant'; text: string; attachments: Attachment[]
   model: string | null; status: 'done' | 'streaming' | 'stopped' | 'error'; error: string | null; createdAt: number; trace: Trace | null
@@ -13,12 +13,16 @@ export interface Trace {
   connectors: { name: string; state: string; used: boolean }[]
   /** Files it wrote or received. */
   files: string[]
+  /** What it did, in order: the tool, and what it was used on. */
+  steps?: { tool: string; what: string }[]
+  /** Its thinking, as summed up by Claude itself. */
+  thought?: string
   /** Tokens the answer took: new ones read, ones read again from the cache (ten times cheaper or more), written. */
   spent?: { read: number; cached: number; written: number }
 }
 /** A subject the person sorts conversations under. */
 export interface Category { id: string; name: string; color: string }
-export interface Conversation { id: string; title: string; projectId: string | null; categoryId: string | null; pinned: boolean; updatedAt: number }
+export interface Conversation { id: string; title: string; projectId: string | null; categoryId: string | null; pinned: boolean; updatedAt: number; /** Never listed, and gone as soon as it is left. */ temporary: boolean }
 export interface Project { id: string; name: string; notes: string; folder: string | null; /** Lets Claude Code read the folder. */ canRead: boolean; /** Lets it also create and change files there, nowhere else. */ canWrite: boolean; createdAt: number }
 export interface RouteRecord { id: number; at: number; conversationId: string; modelId: string; how: Route['how']; task: string; complexity: number; reasons: string[] }
 
@@ -35,17 +39,25 @@ export interface Settings {
   integrations: Record<ProviderId, boolean>
   ollamaUrl: string
   claudePath: string | null
-  /** Claude plan shown next to the name. `auto` shows what Claude Code reports. */
-  plan: 'auto' | 'none' | 'Free' | 'Pro' | 'Max' | 'Ultra'
   buddy: { enabled: boolean; /** Minecraft account the skin came from. */ player: string; /** PNG as a data URL, null for the NEXUS suit. */ skin: string | null; height: number; sleepAfter: number; /** Says a line now and then. */ talks: boolean }
   checkUpdates: boolean
   /** Shorter answers that keep everything useful. */
   concise: Concise
   /** Whether Claude asks for what it is missing before it works. */
   asks: Asks
+  /** How hard Claude thinks. `auto` leaves it to Claude Code. */
+  effort: Effort | 'auto'
+  /** What happens to a task that has nothing to do with the conversation. */
+  split: Split
+  /** Lets Claude search the web. With a folder open it may search, but not open pages: a page could otherwise make it send files away. */
+  web: boolean
   /** What Claude Code may bring from the person's own set-up. A connector works only once it is allowed by name. */
   claude: { skills: boolean; connectors: boolean; allowed: string[] }
 }
+/** A bundle of skills, commands or connectors for Claude Code. */
+export interface Plugin { id: string; name: string; description: string; from: string; installs: number; link: string | null; installed: boolean; enabled: boolean; /** Comes from the claude.ai account, and is managed there. */ synced: boolean }
+/** An outside service Claude can use. */
+export interface Connector { name: string; title: string; description: string; url: string; link: string | null; /** As Claude Code reports it; null when it is not added. */ state: string | null; /** Added by hand on this PC, so it can be removed here. */ mine: boolean }
 /** What a version added, shown once after the update. */
 export interface News { version: string; items: [en: string, fr: string][] }
 export interface UpdateState { state: 'unset' | 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'error'; version: string | null; percent: number; detail: string }
@@ -64,7 +76,7 @@ export type ChatEvent =
   | { type: 'conversations' }
   | { type: 'update'; update: UpdateState }
 
-export interface SendRequest { conversationId: string | null; projectId: string | null; text: string; attachments: Attachment[]; model: string | null }
+export interface SendRequest { conversationId: string | null; projectId: string | null; text: string; attachments: Attachment[]; model: string | null; temporary?: boolean }
 
 export interface NexusApi {
   settings(): Settings
@@ -88,7 +100,25 @@ export interface NexusApi {
   send(r: SendRequest): Promise<{ conversationId: string }>
   retry(conversationId: string, model: string | null): Promise<void>
   stop(conversationId: string): void
-  previewRoute(text: string, model: string | null, hasImages: boolean): Promise<Route | null>
+  /** Sends a message again with other words. What followed it is kept: the new version then goes on in a copy. */
+  editMessage(messageId: string, text: string, model: string | null): Promise<{ conversationId: string }>
+  /** Copies a conversation up to this message, to try another way without losing the first. */
+  fork(messageId: string): Conversation
+  /** Gives a handed-over task its own conversation. */
+  splitOff(messageId: string, index: number): Promise<string>
+  findPlugins(text: string): Promise<{ list: Plugin[]; total: number }>
+  installedPlugins(): Promise<Plugin[]>
+  changePlugin(id: string, what: 'install' | 'uninstall' | 'enable' | 'disable'): Promise<boolean>
+  /** Tells Claude Code where the official list of plugins is, when it knows none. */
+  addOfficialPlugins(): Promise<void>
+  findConnectors(text: string): Promise<Connector[]>
+  connectors(): Promise<Connector[]>
+  addConnector(name: string, url: string): Promise<boolean>
+  removeConnector(name: string): Promise<boolean>
+  signInConnector(name: string): void
+  /** Address of a page made in a conversation, shown in a closed frame. */
+  previewPage(html: string): string
+  previewRoute(text: string, model: string | null, hasImages: boolean, hasPdf?: boolean): Promise<Route | null>
   routes(): RouteRecord[]
   clearRoutes(): void
   optimizeLocally(text: string, mode: Mode): Promise<string>
@@ -119,6 +149,6 @@ export interface NexusApi {
   installUpdate(): Promise<void>
   about(): { version: string; dataFolder: string }
 }
-export const METHODS: (keyof NexusApi)[] = ['settings', 'saveSettings', 'pickClaude', 'connectClaude', 'forgetClaude', 'status', 'models', 'conversations', 'categories', 'saveCategory', 'deleteCategory', 'pickWorkFolder', 'searchConversations', 'messages', 'editConversation', 'deleteConversation', 'send', 'retry', 'stop', 'previewRoute', 'routes', 'clearRoutes', 'optimizeLocally', 'optimizeWithClaude', 'openCrystal', 'projects', 'saveProject', 'pickProjectFolder', 'forgetProjectFolder', 'deleteProject', 'exportTheme', 'importTheme', 'exportData', 'eraseData', 'fileData', 'openFile', 'showFile', 'openPage', 'saveText', 'news', 'newsSeen', 'fetchSkin', 'updateState', 'checkForUpdate', 'installUpdate', 'about']
+export const METHODS: (keyof NexusApi)[] = ['settings', 'saveSettings', 'pickClaude', 'connectClaude', 'forgetClaude', 'status', 'models', 'conversations', 'categories', 'saveCategory', 'deleteCategory', 'pickWorkFolder', 'searchConversations', 'messages', 'editConversation', 'deleteConversation', 'send', 'retry', 'stop', 'editMessage', 'fork', 'splitOff', 'findPlugins', 'installedPlugins', 'changePlugin', 'addOfficialPlugins', 'findConnectors', 'connectors', 'addConnector', 'removeConnector', 'signInConnector', 'previewPage', 'previewRoute', 'routes', 'clearRoutes', 'optimizeLocally', 'optimizeWithClaude', 'openCrystal', 'projects', 'saveProject', 'pickProjectFolder', 'forgetProjectFolder', 'deleteProject', 'exportTheme', 'importTheme', 'exportData', 'eraseData', 'fileData', 'openFile', 'showFile', 'openPage', 'saveText', 'news', 'newsSeen', 'fetchSkin', 'updateState', 'checkForUpdate', 'installUpdate', 'about']
 /** The same methods seen from the window: every call is asynchronous. */
 export type RemoteApi = { [K in keyof NexusApi]: (...a: Parameters<NexusApi[K]>) => Promise<Awaited<ReturnType<NexusApi[K]>>> } & { onEvent(f: (e: ChatEvent) => void): () => void }
