@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { allowed, asksPrompt, concisePrompt, effortFor, HISTORY_LIMIT, localModelInstruction, parseSplit, personalityPrompt, recent, rewriter, rewriteRequest, route, settle, SPLIT_RULE, withTasks, detectLanguage, TITLE_RULE, TitleFilter, titleFrom, DEFAULT_PERSONALITY, type Mode, type Model } from '@nexus/core'
-import type { Attachment, ChatEvent, Message, PlanUsage, SendRequest, Settings, Trace } from '../shared/api.ts'
+import type { Access, AccessAnswer, AccessAsk, Attachment, ChatEvent, Message, PlanUsage, SendRequest, Settings, Trace } from '../shared/api.ts'
 import type { Database } from './db.ts'
 import { ProviderError, type Provider, type Turn } from './provider.ts'
 
@@ -22,6 +22,12 @@ const NATIVE = /^\/(?:compact|context|usage|recap)(?=\s|$)/
 export class Chat {
   private running = new Map<string, AbortController>()
   private splitting = new Map<string, Promise<string>>()
+  /** Messages sent while an answer is being written, and the way to hand them to the AI at work. */
+  private later = new Map<string, SendRequest[]>()
+  private ears = new Map<string, (m: Turn) => boolean>()
+  private waiting = new Map<string, { ask: AccessAsk; done: (ok: boolean) => void }>()
+  /** What the person allowed for a whole conversation. Kept in memory only. */
+  private granted = new Map<string, Set<Access['kind']>>()
   constructor(private db: Database, private providers: Provider[], private settings: () => Settings, private emit: (e: ChatEvent) => void) {}
 
   /** Models of every AI that is switched on and answers, with the person's own ratings. */
@@ -37,12 +43,27 @@ export class Chat {
   /** `alone`: a task that was itself handed over is done, never handed over again. */
   async send(r: SendRequest, alone = false) {
     const text = r.text.trim(); checkAttachments(r.attachments); if (!text && !r.attachments.length) throw new Error('empty')
-    if (r.conversationId && this.running.has(r.conversationId)) throw new Error('busy')
+    if (r.conversationId && this.running.has(r.conversationId)) { // read as soon as possible, or answered next
+      const w = { ...r, text }; this.later.set(r.conversationId, [...this.later.get(r.conversationId) ?? [], w]); this.tellLater(r.conversationId); this.hand(r.conversationId, w); return { conversationId: r.conversationId }
+    }
     const chosen = await this.preview(text, r.model, has('image', r), has('pdf', r)); if (!chosen) throw new Error('no-model')
     const c = r.conversationId ? this.db.conversation(r.conversationId) : this.db.addConversation(titleFrom(text) || r.attachments[0]?.name || 'NEXUS', r.projectId, !!r.temporary)
     const asked = this.db.addMessage({ conversationId: c.id, role: 'user', text, attachments: r.attachments, status: 'done' })
     this.emit({ type: 'message', message: asked }); void this.answer(c.id, asked, chosen, !r.conversationId && !NATIVE.test(text), !alone)
     return { conversationId: c.id }
+  }
+  private tellLater(id: string) { this.emit({ type: 'queued', conversationId: id, texts: (this.later.get(id) ?? []).map(w => w.text || w.attachments[0]?.name || '') }) }
+  private hand(id: string, w: SendRequest) { if (!NATIVE.test(w.text)) this.ears.get(id)?.({ role: 'user', text: this.spoken(w.text), attachments: w.attachments }) }
+  /** Claude Code refuses a “/word” it does not know, and the question is lost. A space makes it plain words. Skills are called that way, so they stay. */
+  private spoken(text: string) { return text.startsWith('/') && !NATIVE.test(text) && !this.settings().claude.skills ? ` ${text}` : text }
+  /** The AI has just read messages sent meanwhile: what it wrote so far stays above them, and the rest goes below. `reply` becomes the new answer. */
+  private taken(id: string, said: string, reply: Message) {
+    const all = this.later.get(id) ?? [], read = all.filter(w => !NATIVE.test(w.text) && said.includes(w.text)); if (!read.length || this.running.get(id)?.signal.aborted !== false) return
+    this.later.set(id, all.filter(w => !read.includes(w))); this.tellLater(id)
+    if (reply.text.trim() || reply.trace?.steps?.length) { const before = { ...structuredClone(reply), status: 'done' as const }; this.db.saveMessage(before); this.emit({ type: 'message', message: before }) }
+    else { this.db.deleteMessage(reply.id); this.emit({ type: 'gone', messageId: reply.id }) }
+    for (const w of read) this.emit({ type: 'message', message: this.db.addMessage({ conversationId: id, role: 'user', text: w.text, attachments: w.attachments, status: 'done' }) })
+    Object.assign(reply, { trace: null }, this.db.addMessage({ conversationId: id, role: 'assistant', text: '', model: reply.model, status: 'streaming' })); this.emit({ type: 'message', message: { ...reply } })
   }
   async retry(conversationId: string, model: string | null) {
     if (this.running.has(conversationId)) throw new Error('busy')
@@ -70,18 +91,34 @@ export class Chat {
     const text = withTasks(this.db.message(m.id).text, tasks.map((x, i) => i === index ? { ...x, id: conversationId } : x)); this.db.rewriteMessage(m.id, text)
     this.emit({ type: 'message', message: this.db.message(m.id) }); this.emit({ type: 'conversations' }); return conversationId
   }
+  asks() { return [...this.waiting.values()].map(w => w.ask) }
+  answerAsk(id: string, how: AccessAnswer) {
+    const w = this.waiting.get(id); if (!w || !['once', 'always', 'no'].includes(how)) return
+    if (how !== 'always') return w.done(how === 'once')
+    const { conversationId, kind } = w.ask, all = this.granted.get(conversationId) ?? new Set(); this.granted.set(conversationId, all.add(kind))
+    for (const x of [...this.waiting.values()]) if (x.ask.conversationId === conversationId && x.ask.kind === kind) x.done(true)
+  }
+  private permit(conversationId: string, a: Access, gone: AbortSignal) {
+    if (gone.aborted) return Promise.resolve(false); if (this.granted.get(conversationId)?.has(a.kind)) return Promise.resolve(true)
+    return new Promise<boolean>(ok => {
+      const id = randomUUID(), tell = () => this.emit({ type: 'asks', asks: this.asks() }), no = () => done(false)
+      const done = (yes: boolean) => { if (!this.waiting.delete(id)) return; gone.removeEventListener('abort', no); tell(); ok(yes) }
+      this.waiting.set(id, { ask: { ...a, id, conversationId }, done }); gone.addEventListener('abort', no, { once: true }); tell()
+    })
+  }
   get busy() { return this.running.size > 0 }
   stop(id: string) { this.running.get(id)?.abort() }
-  stopAll() { for (const c of this.running.values()) c.abort() }
+  /** What was still waiting is kept in its conversation, unanswered. */
+  stopAll() { for (const [id, list] of this.later) for (const w of list) this.db.addMessage({ conversationId: id, role: 'user', text: w.text, attachments: w.attachments, status: 'done' }); this.later.clear(); for (const c of this.running.values()) c.abort() }
 
   private async answer(id: string, asked: Message, chosen: NonNullable<Awaited<ReturnType<Chat['preview']>>>, first = false, split = false) {
     const control = new AbortController(); this.running.set(id, control)
-    const reply = this.db.addMessage({ conversationId: id, role: 'assistant', text: '', model: chosen.model.id, status: 'streaming' })
+    const reply: Message = this.db.addMessage({ conversationId: id, role: 'assistant', text: '', model: chosen.model.id, status: 'streaming' })
     const record = (m: Model, reasons: string[]) => this.db.addRoute({ conversationId: id, modelId: m.id, how: chosen.how, task: chosen.classification.task, complexity: chosen.classification.complexity, reasons })
     record(chosen.model, chosen.reasons); this.emit({ type: 'message', message: reply })
-    let head = new TitleFilter(); const title = this.db.conversation(id).title; let saved = Date.now()
+    const begun = reply.id; let head = new TitleFilter(); const title = this.db.conversation(id).title; let saved = Date.now()
     const onText = (raw: string, all = false) => {
-      const text = all ? raw : head.push(raw); if (!text) return
+      let text = all ? raw : head.push(raw); if (!reply.text) text = text.trimStart(); if (!text) return
       reply.text += text; this.emit({ type: 'delta', conversationId: id, messageId: reply.id, text })
       if (Date.now() - saved > 1000) { saved = Date.now(); this.db.saveMessage(reply) }
     }
@@ -89,7 +126,7 @@ export class Chat {
       try { await this.ask(id, asked, reply, chosen.model, control.signal, onText, split) }
       catch (e) {
         // Another model may take over only if nothing was shown yet and the person did not pick this one.
-        const s = this.settings(), spare = chosen.how !== 'manual' && !reply.text && !control.signal.aborted
+        const s = this.settings(), spare = chosen.how !== 'manual' && !reply.text && reply.id === begun && !control.signal.aborted
           ? allowed(await this.models(), s.router.blocked).find(m => m.id === s.router.fallback && m.id !== chosen.model.id && (m.vision || !has('image', asked)) && (m.provider === 'claude-code' || !has('pdf', asked))) : undefined
         if (!spare) throw e
         head = new TitleFilter(); reply.model = spare.id; record(spare, ['fallback']); this.emit({ type: 'message', message: { ...reply } })
@@ -100,12 +137,13 @@ export class Chat {
     } catch (e) {
       reply.status = 'error'; reply.error = e instanceof ProviderError ? `${e.code}:${e.detail}` : `failed:${(e as Error).message}`
     }
-    this.running.delete(id)
+    this.running.delete(id); this.ears.delete(id); const rest = this.later.get(id) ?? []; this.later.delete(id); if (rest.length) this.tellLater(id)
     try { this.db.conversation(id) } catch { return } // deleted while it was answering
     if (reply.status !== 'done') this.db.setSession(id, null)
     if (first && head.title && this.db.conversation(id).title === title) this.db.editConversation(id, { title: head.title }) // unless the person renamed it meanwhile
     this.db.saveMessage(reply); this.db.touch(id)
     this.emit({ type: 'message', message: { ...reply } }); const { session: _, seen: __, ...conversation } = this.db.conversation(id); if (!conversation.temporary) this.emit({ type: 'conversation', conversation })
+    for (const w of rest) await this.send(w).catch(() => { this.emit({ type: 'message', message: this.db.addMessage({ conversationId: id, role: 'user', text: w.text, attachments: w.attachments, status: 'done' }) }) }) // never lost, even if no AI is left
     if (split && reply.status === 'done' && this.settings().split === 'auto') for (let i = 0, n = parseSplit(reply.text).tasks.length; i < n; i++) await this.splitOff(reply.id, i, chosen.how === 'manual' ? chosen.model.id : null).catch(e => console.error('split', e)) // its card then offers to open it by hand
   }
 
@@ -114,9 +152,8 @@ export class Chat {
     const provider = this.providers.find(p => p.id === model.provider)!, c = this.db.conversation(id), project = c.projectId ? this.db.project(c.projectId) : null
     const personality = s.personalities.find(p => p.id === s.personalityId) ?? DEFAULT_PERSONALITY
     const system = personalityPrompt(personality) + (s.person.name ? `\nThe person is called ${s.person.name}.` : '') + (project ? `\n\nCurrent project: ${project.name}\n${project.notes}` : '') + [concisePrompt(s.concise), asksPrompt(s.asks), TITLE_RULE, split && s.split !== 'off' && !c.temporary && model.provider === 'claude-code' ? SPLIT_RULE : ''].filter(Boolean).map(x => `\n\n${x}`).join('')
-    // Claude Code refuses a “/word” it does not know, and the question is lost. A space makes it plain words. Skills are called that way, so they stay.
-    const message = turn(asked); if (message.text.startsWith('/') && !NATIVE.test(message.text) && !s.claude.skills) message.text = ` ${message.text}`
-    const past = this.db.messages(id).filter(m => m.seq < asked.seq && m.text), lately = (list: Message[]) => recent(list, HISTORY_LIMIT[s.concise]).map(turn), base = { model: model.ref, system, message, signal, onText: (t: string) => onText(t), effort: s.effort !== 'auto' ? effortFor(model, s.effort) : s.concise === 'max' ? effortFor(model, 'low') : undefined, web: s.web }
+    const message = turn(asked); message.text = this.spoken(message.text)
+    const past = this.db.messages(id).filter(m => m.seq < asked.seq && m.text), lately = (list: Message[]) => recent(list, HISTORY_LIMIT[s.concise]).map(turn), base = { model: model.ref, system, message, signal, onText: (t: string) => onText(t), effort: s.effort !== 'auto' ? effortFor(model, s.effort) : s.concise === 'max' ? effortFor(model, 'low') : undefined, web: s.web, ...(NATIVE.test(asked.text) ? {} : { read: (said: string) => this.taken(id, said, reply), hear: (say: (m: Turn) => boolean, open: boolean) => { if (!open) return void this.ears.delete(id); this.ears.set(id, say); for (const w of this.later.get(id) ?? []) this.hand(id, w) } }), ...(s.access ? { permit: (a: Access, gone: AbortSignal) => this.permit(id, a, gone) } : {}) }
     const onTrace = (trace: Trace) => { reply.trace = trace; this.db.saveMessage(reply); this.emit({ type: 'trace', conversationId: id, messageId: reply.id, trace }) }
     if (model.provider !== 'claude-code') onTrace({ program: 'Ollama', version: null, folder: null, tools: [], known: [], skills: [], connectors: [], files: [] })
     if (model.provider !== 'claude-code') return provider.chat({ ...base, history: lately(past) })

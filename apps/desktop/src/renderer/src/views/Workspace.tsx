@@ -1,6 +1,7 @@
 import { Ghost, PanelLeft, PanelRight, Pencil, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Conversation } from '../../../shared/api.ts'
+import { AccessCard } from '../components/AccessCard.tsx'
 import { DRAGGED, FileIt, Group, NewCategory } from '../components/Categories.tsx'
 import { addFiles, Composer } from '../components/Composer.tsx'
 import { Gear } from '../components/Gear.tsx'
@@ -12,11 +13,11 @@ import { api, attempt, open, planName, useDraft, useNexus } from '../store.ts'
 
 const replace = (c: Conversation) => useNexus.setState(s => ({ conversations: s.conversations.map(x => x.id === c.id ? c : x) }))
 function Item({ c, i }: { c: Conversation; i: number }) {
-  const t = useT(), active = useNexus(s => s.active === c.id), project = useNexus(s => s.projects.find(p => p.id === c.projectId)?.name), [name, setName] = useState<string | null>(null)
+  const t = useT(), active = useNexus(s => s.active === c.id), asks = useNexus(s => s.asks.some(a => a.conversationId === c.id)), project = useNexus(s => s.projects.find(p => p.id === c.projectId)?.name), [name, setName] = useState<string | null>(null)
   const rename = async () => { if (name?.trim() && name !== c.title) { const r = await attempt(api.editConversation(c.id, { title: name })); if (r) replace(r) } setName(null) }
   if (name !== null) return <li><input autoFocus aria-label={t('rename')} value={name} onChange={e => setName(e.target.value)} onBlur={rename} onKeyDown={e => { if (e.key === 'Enter') void rename(); if (e.key === 'Escape') setName(null) }} className="field" /></li>
   return <li draggable onDragStart={e => e.dataTransfer.setData(DRAGGED, c.id)} style={{ '--i': Math.min(i, 14) } as CSSProperties} className={`fan group relative rounded-ctl transition-colors ${active ? 'bg-text/9' : 'hover:bg-text/5'}`}>
-    <button type="button" onClick={() => open(c.id)} className="block w-full px-3 py-2 text-left"><span className="flex items-center gap-1.5"><span className="truncate">{c.title}</span>{c.pinned && <Pin size={12} className="shrink-0 text-accent" />}</span>{project && <span className="block truncate text-[0.86rem] text-muted">{project}</span>}</button>
+    <button type="button" onClick={() => open(c.id)} className="block w-full px-3 py-2 text-left"><span className="flex items-center gap-1.5"><span className="truncate">{c.title}</span>{asks && <span role="img" aria-label={t('acWaits')} title={t('acWaits')} className="size-2 shrink-0 rounded-full bg-accent" />}{c.pinned && <Pin size={12} className="shrink-0 text-accent" />}</span>{project && <span className="block truncate text-[0.86rem] text-muted">{project}</span>}</button>
     <span className="absolute inset-y-0 right-1 hidden items-center rounded-ctl bg-solid group-focus-within:flex group-hover:flex">
       <Icon label={t(c.pinned ? 'unpin' : 'pin')} className="size-7!" onClick={async () => { const r = await attempt(api.editConversation(c.id, { pinned: !c.pinned })); if (r) { replace(r); useNexus.setState({ conversations: await api.conversations() }) } }}>{c.pinned ? <PinOff size={14} /> : <Pin size={14} />}</Icon>
       <FileIt c={c} />
@@ -63,6 +64,7 @@ export function Workspace() {
         {!side && <Icon label={t('showPanel')} onClick={() => toggle(true)}><PanelRight size={17} /></Icon>}</header>
       {active ? <div ref={scroll} onScroll={e => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60 }} className="flex-1 overflow-y-auto"><div className="mx-auto max-w-(--chat-width) space-y-8 px-4 pt-4 pb-28">{messages.map((m, i) => <MessageView key={m.id} m={m} last={i === messages.length - 1} />)}</div></div>
         : <div className="relative flex min-h-0 flex-1 flex-col items-center justify-end pb-18">{(hole || summon) && <Hole stir={draft.text.length} className="absolute inset-x-0 -top-13 h-[calc(100%+3.25rem)] w-full" />}<Hello text={t('hello')} />{temporary && <p className="relative mt-2 max-w-[52ch] px-6 text-center text-muted">{t('temporaryNote')}</p>}{status && !models.length && <p className="relative mt-3 px-6 text-center text-muted">{t('e.no-model')} <button type="button" className="text-glow underline underline-offset-4" onClick={() => useNexus.setState({ view: 'claude' })}>{t('claude')}</button></p>}</div>}
+      <AccessCard />
       <Composer busy={busy} /></div>
     <Panel open={side} flipped={flipped} onClose={() => toggle(false)} />
     {over && <div className="pointer-events-none absolute inset-3 z-20 rounded-card border-2 border-accent bg-accent/8" />}

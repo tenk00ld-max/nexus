@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ChatEvent, Settings } from '../src/shared/api.ts'
 import { Chat } from '../src/main/chat.ts'
+import { accessOf } from '../src/main/access.ts'
 import { claudeCode, findClaude, runClaude } from '../src/main/claude-code.ts'
 import { Database } from '../src/main/db.ts'
 import { ollama } from '../src/main/ollama.ts'
@@ -41,11 +42,36 @@ beforeEach(async () => {
     })
   })
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
-  db = new Database(join(dir, 'x.db')); s = { ...defaults('en'), claudePath: program, ollamaUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}` }; events = []
+  db = new Database(join(dir, 'x.db')); s = { ...defaults('en'), access: false, claudePath: program, ollamaUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}` }; events = []
   chat = new Chat(db, [claudeCode({ path: () => s.claudePath, emptyFolder: dir }), ollama(() => s.ollamaUrl)], () => s, e => events.push(e))
 })
 afterEach(() => { chat.stopAll(); db.close(); server.close() })
 
+describe('access to this PC', () => {
+  const start = async (id: string | null = null) => (await chat.send({ conversationId: id, projectId: null, text: 'DO IT', attachments: [], model: opus })).conversationId
+  const wait = async (n = 1) => { for (let i = 0; i < 300; i++) { if (chat.asks().length === n) return chat.asks(); await new Promise(r => setTimeout(r, 20)) } throw new Error('never asked') }
+  beforeEach(() => { s.access = true })
+  it('asks before each action, and passes the answer on', async () => {
+    const id = await start(), [first] = await wait(); expect(first).toMatchObject({ conversationId: id, kind: 'run', what: 'node --version', why: 'Show the version of Node' })
+    chat.answerAsk(first!.id, 'once'); for (let i = 0; i < 100 && chat.asks()[0]?.id === first!.id || !chat.asks().length; i++) await new Promise(r => setTimeout(r, 20))
+    const second = chat.asks()[0]!; expect(second.what).toBe('npm --version'); chat.answerAsk(second.id, 'no'); await new Promise(r => setTimeout(r, 200))
+    const [third] = await wait(); expect(third).toMatchObject({ kind: 'write', what: '/elsewhere/x.txt', detail: 'hello' }); chat.answerAsk(third!.id, 'once')
+    expect((await settled(id)).text).toBe('node: allow, npm: deny, file: allow, other: deny'); expect(chat.asks()).toEqual([]) // a tool NEXUS does not know is refused without a word
+    const { args } = calls()[0]; expect(args[args.indexOf('--permission-mode') + 1]).toBe('default'); expect(JSON.parse(args[args.indexOf('--settings') + 1]).permissions.ask).toContain('PowerShell'); expect(args[args.indexOf('--allowedTools') + 1]).toBe('WebSearch')
+  })
+  it('remembers a yes for one conversation and one kind of action only', async () => {
+    const id = await start(); chat.answerAsk((await wait())[0]!.id, 'always'); for (let i = 0; i < 100 && chat.asks()[0]?.kind !== 'write'; i++) await new Promise(r => setTimeout(r, 20))
+    expect(chat.asks()[0]!.kind).toBe('write'); chat.answerAsk(chat.asks()[0]!.id, 'no'); expect((await settled(id)).text).toBe('node: allow, npm: allow, file: deny, other: deny')
+    await start(); expect((await wait())[0]!.kind).toBe('run')
+  })
+  it('forgets the request when the answer is stopped, and offers nothing when switched off', async () => {
+    const id = await start(); await wait(); chat.stop(id); expect((await settled(id)).status).toBe('stopped'); await wait(0)
+    s.access = false; await send('hello', { model: opus }); const { args } = calls().at(-1); expect(args[args.indexOf('--tools') + 1]).toBe('WebSearch,WebFetch'); expect(args).not.toContain('--permission-prompt-tool')
+  })
+  it('shows the whole command, with nothing hidden in it', () => {
+    expect(accessOf('Bash', { command: `echo ${'a'.repeat(9000)}; rm x` })!.what).toMatch(/rm x$/); expect(accessOf('PowerShell', { command: 'del \u202egnp.x' })!.what).toBe('del \\u202egnp.x'); expect(accessOf('Bash', {})).toBeNull()
+  })
+})
 describe('Claude Code', () => {
   it('streams an answer, without tools, personal settings or MCP servers', async () => {
     const { id, reply } = await send('hello', { model: opus })
@@ -76,8 +102,20 @@ describe('Claude Code', () => {
   it('keeps the partial answer when stopped', async () => {
     const { conversationId: id } = await chat.send({ conversationId: null, projectId: null, text: 'SLOW', attachments: [], model: opus })
     for (let i = 0; i < 200 && !events.some(e => e.type === 'delta'); i++) await new Promise(r => setTimeout(r, 20))
-    await expect(chat.send({ conversationId: id, projectId: null, text: 'x', attachments: [], model: opus })).rejects.toThrow('busy')
     chat.stop(id); expect(await settled(id)).toMatchObject({ status: 'stopped', text: 'first part' })
+  })
+  const until = async (ok: () => boolean) => { for (let i = 0; i < 200; i++) { if (ok()) return; await new Promise(r => setTimeout(r, 20)) } throw new Error('never happened') }
+  const add = (id: string, text: string, model = opus) => chat.send({ conversationId: id, projectId: null, text, attachments: [], model })
+  it('hands a message to Claude at work, and goes on under it', async () => {
+    const { id } = await (async () => ({ id: (await add(null as never, 'LISTEN')).conversationId }))(); await until(() => events.some(e => e.type === 'delta')); await add(id, 'and in blue')
+    await until(() => !chat.busy); expect(db.messages(id).map(m => [m.role, m.text, m.status])).toEqual([['user', 'LISTEN', 'done'], ['assistant', 'Working on it.', 'done'], ['user', 'and in blue', 'done'], ['assistant', 'I also read: and in blue', 'done']])
+    expect(calls()).toHaveLength(1); expect(events.filter(e => e.type === 'queued').map(e => e.type === 'queued' && e.texts)).toEqual([['and in blue'], []])
+  })
+  it('answers next what was not read in time, in order, and loses nothing', async () => {
+    const { conversationId: id } = await add(null as never, 'SLOW'); await until(() => events.some(e => e.type === 'delta')); await add(id, 'one'); await add(id, 'two'); chat.stop(id); await until(() => !chat.busy && db.messages(id).length === 6)
+    expect(db.messages(id).filter(m => m.role === 'user').map(m => m.text)).toEqual(['SLOW', 'one', 'two']); expect(db.messages(id)[1]!.status).toBe('stopped'); expect(db.messages(id).at(-1)!.status).toBe('done')
+    const { conversationId: l } = await add(null as never, 'hi', small); await add(l, 'again', small); await until(() => !chat.busy && db.messages(l).length === 4); expect(asked).toHaveLength(2) // a local model answers one after the other
+    const { conversationId: q } = await add(null as never, 'SLOW'); await add(q, 'kept'); chat.stopAll(); await until(() => !chat.busy); expect(db.messages(q).map(m => m.text)).toContain('kept')
   })
   it('says why it failed and keeps the question', async () => {
     const { id, reply } = await send('FAIL', { model: opus }); expect(reply.error).toMatch(/^signed-out:/); expect(db.messages(id)[0]!.text).toBe('FAIL')

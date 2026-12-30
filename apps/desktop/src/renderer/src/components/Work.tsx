@@ -6,7 +6,7 @@ import { useT, type Key } from '../i18n.ts'
 import { api, attempt, open, useNexus } from '../store.ts'
 import { Button } from './ui.tsx'
 
-const STEP: Record<string, Key> = { WebSearch: 'st.search', WebFetch: 'st.fetch', Read: 'st.read', Glob: 'st.look', Grep: 'st.look', Write: 'st.write', Edit: 'st.edit', Skill: 'st.skill' }
+const STEP: Record<string, Key> = { Bash: 'st.run', PowerShell: 'st.run', WebSearch: 'st.search', WebFetch: 'st.fetch', Read: 'st.read', Glob: 'st.look', Grep: 'st.look', Write: 'st.write', Edit: 'st.edit', Skill: 'st.skill' }
 /** What Claude thought and did before it answered: one line, the rest a click away. */
 export function Work({ trace, live }: { trace: Trace | null; live: boolean }) {
   const t = useT(), steps = trace?.steps ?? [], thought = trace?.thought, say = (s: { tool: string; what: string }) => { const k = STEP[s.tool]; return `${k ? t(k) : s.tool}${s.what ? `: ${s.what}` : ''}` }

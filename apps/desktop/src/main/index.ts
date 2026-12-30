@@ -7,11 +7,14 @@ import updater from 'electron-updater'
 import { parseTheme } from '@nexus/core'
 import { METHODS, type ChatEvent, type NexusApi, type Settings } from '../shared/api.ts'
 import { changesSince } from '../shared/changes.ts'
+import { LINK } from '../shared/link.ts'
 import { kindOf } from '../shared/made.ts'
 import { Chat } from './chat.ts'
 import { claudeCode, connectClaude, runClaude } from './claude-code.ts'
 import { importClaudeHistory } from './claude-history.ts'
 import { Database } from './db.ts'
+import { forgetLink, guardLink } from './link.ts'
+import { prepareLook } from './look.ts'
 import { ollama } from './ollama.ts'
 import { connectorAddress, Plugins } from './plugins.ts'
 import { checkPatch, defaults, revive } from './settings.ts'
@@ -25,6 +28,8 @@ const CRYSTAL = 'http://127.0.0.1:8765/index.html'
 
 // Pages Claude makes are shown in a frame with an address of its own: no access to NEXUS, to files or to the internet.
 protocol.registerSchemesAsPrivileged([{ scheme: 'nexus-page', privileges: { standard: true, secure: true } }])
+/** Tests point it at a stand-in. An installed NEXUS only knows the real one. */
+const link = (!app.isPackaged && process.env.NEXUS_LINK) || LINK
 const PAGE_RULES = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'"
 const previews = new Map<string, string>()
 
@@ -41,10 +46,10 @@ function start() {
   const read = (): Settings => { const s = defaults(app.getLocale().startsWith('fr') ? 'fr' : 'en') as any; for (const k of Object.keys(s)) { const v = db.setting(k); if (v !== undefined) s[k] = v } return revive(s) }
   let settings = read()
   const save = (patch: Partial<Settings>) => { for (const [k, v] of Object.entries(patch)) db.saveSetting(k, v); return settings = { ...settings, ...patch } }
-  const emit = (e: ChatEvent) => win?.webContents.send('nexus:event', e)
+  const emit = (e: ChatEvent) => { win?.webContents.send('nexus:event', e); if (e.type === 'asks' && e.asks.length && !win?.isFocused()) win?.flashFrame(true) }
   const updates = new Updates(updater.autoUpdater, app.isPackaged ? __REPOSITORY__ : '', update => emit({ type: 'update', update }), () => chat.busy)
   const bar = () => { const c = settings.theme.colors; return { color: '#00000000', symbolColor: c.text, height: 44 } }
-  const providers = [claudeCode({ path: () => settings.claudePath, emptyFolder }), ollama(() => settings.ollamaUrl)]
+  const providers = [claudeCode({ path: () => settings.claudePath, emptyFolder, look: prepareLook(emptyFolder) }), ollama(() => settings.ollamaUrl)]
   const chat = new Chat(db, providers, () => settings, emit), fr = () => settings.language === 'fr', plugins = new Plugins((args, time) => runClaude(settings.claudePath, emptyFolder, args, time))
   const open = async (o: OpenDialogOptions) => (await dialog.showOpenDialog(win!, o)).filePaths[0]
   const write = async (name: string, data: unknown) => { const { filePath } = await dialog.showSaveDialog(win!, { defaultPath: name, filters: [{ name: 'JSON', extensions: ['json'] }] }); if (!filePath) return false; writeFileSync(filePath, JSON.stringify(data, null, 2)); return true }
@@ -96,7 +101,7 @@ function start() {
     async removeConnector(name) { if (!await sure(fr() ? `Retirer le connecteur « ${name} » de Claude Code ?` : `Remove the connector “${name}” from Claude Code?`, fr() ? 'Retirer' : 'Remove')) return false; await plugins.remove(String(name)); return true },
     signInConnector: name => connectClaude(settings.claudePath, String(name)),
     previewPage(html) { const id = randomUUID(); previews.set(id, String(html).slice(0, 5e6)); if (previews.size > 20) previews.delete(previews.keys().next().value!); return `nexus-page://${id}/` },
-    send: r => chat.send(r), retry: (id, m) => chat.retry(id, m), stop: id => chat.stop(id),
+    send: r => chat.send(r), retry: (id, m) => chat.retry(id, m), stop: id => chat.stop(id), asks: () => chat.asks(), answerAsk: (id, how) => chat.answerAsk(String(id), how), linkAddress: () => link,
     previewRoute: (t, m, v, p) => chat.preview(t, m, v, p), routes: () => db.routes(), clearRoutes: () => db.clearRoutes(),
     optimizeLocally: (t, m) => chat.optimizeLocally(t, m), optimizeWithClaude: (t, m, c, p) => chat.optimizeWithClaude(t, m, c, p),
     async openCrystal() { const up = await fetch(CRYSTAL, { method: 'HEAD', signal: AbortSignal.timeout(1200) }).then(r => r.ok, () => false); await shell.openExternal(up ? `${CRYSTAL}#accueil` : 'https://discord.gg/yVfu9t4MBy') },
@@ -106,7 +111,7 @@ function start() {
     exportTheme: t => write(`${parseTheme(t).name}.nexus-theme.json`, parseTheme(t)),
     async importTheme() { const f = await open({ properties: ['openFile'], filters: [{ name: 'NEXUS', extensions: ['json'] }] }); return f ? parseTheme(JSON.parse(readFileSync(f, 'utf8'))) : null },
     exportData: () => write('nexus-data.json', { app: 'NEXUS', version: app.getVersion(), ...db.dump(), settings }),
-    async eraseData() { if (!await sure(fr() ? 'Effacer toutes les conversations, tous les projets et tous les réglages de ce PC ? C’est définitif.' : 'Erase every conversation, project and setting on this PC? This cannot be undone.', fr() ? 'Tout effacer' : 'Erase everything')) return false; chat.stopAll(); db.erase(); from = version; db.saveSetting('seenVersion', version); db.saveSetting('glass', true); db.saveSetting('opClaude', true); settings = read(); return true },
+    async eraseData() { if (!await sure(fr() ? 'Effacer toutes les conversations, tous les projets et tous les réglages de ce PC, et se déconnecter de Link ? C’est définitif.' : 'Erase every conversation, project and setting on this PC, and sign out of Link? This cannot be undone.', fr() ? 'Tout effacer' : 'Erase everything')) return false; chat.stopAll(); db.erase(); await forgetLink(); from = version; db.saveSetting('seenVersion', version); db.saveSetting('glass', true); db.saveSetting('opClaude', true); settings = read(); return true },
     async fileData(id, i) { const f = made(id, i), mime = MIME[extname(f).toLowerCase()]; return mime && statSync(f).size < 40e6 ? `data:${mime};base64,${readFileSync(f).toString('base64')}` : null },
     // Pages, pictures and videos open in their usual program. Anything that could run is only shown in its folder.
     async openFile(id, i) { const f = made(id, i); if (['site', 'image', 'video'].includes(kindOf(f)) || /\.(txt|md|pdf|csv)$/i.test(f)) { const e = await shell.openPath(f); if (e) throw new Error(e) } else shell.showItemInFolder(f) },
@@ -125,7 +130,8 @@ function start() {
 
   protocol.handle('nexus-page', q => { const page = previews.get(new URL(q.url).hostname); return new Response(page ?? '', { status: page === undefined ? 404 : 200, headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': PAGE_RULES } }) })
   session.defaultSession.setPermissionRequestHandler((_w, p, ok) => ok(p === 'clipboard-sanitized-write'))
-  win = new BrowserWindow({ width: 1320, height: 860, minWidth: 420, minHeight: 520, show: false, backgroundColor: settings.theme.colors.bg, title: 'NEXUS', titleBarStyle: 'hidden', titleBarOverlay: bar(), icon: join(import.meta.dirname, '../../build/icon.png'), webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false } })
+  win = new BrowserWindow({ width: 1320, height: 860, minWidth: 420, minHeight: 520, show: false, backgroundColor: settings.theme.colors.bg, title: 'NEXUS', titleBarStyle: 'hidden', titleBarOverlay: bar(), icon: join(import.meta.dirname, '../../build/icon.png'), webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: true } })
+  guardLink(win.webContents, link)
   // Opens over the whole screen, still a window. F11 hides the task bar too.
   win.webContents.on('before-input-event', (e, k) => { if (k.type === 'keyDown' && k.key === 'F11') { e.preventDefault(); win?.setFullScreen(!win.isFullScreen()) } })
   win.once('ready-to-show', () => { win?.maximize(); win?.show(); if (settings.checkUpdates) void updates.check(); setTimeout(() => { importClaudeHistory(db, folder).then(n => { if (n) emit({ type: 'conversations' }) }, e => console.error(e)) }, 1500) })

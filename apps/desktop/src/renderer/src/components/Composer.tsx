@@ -1,8 +1,8 @@
 import { ASKS, CONCISE, optimize, MODES, type Mode, type Optimized, type Route } from '@nexus/core'
-import { ArrowUp, FileText, Globe, MessageCircleQuestion, Paperclip, Sparkle, Square, X, Zap } from 'lucide-react'
+import { ArrowUp, Clock3, FileText, Globe, MessageCircleQuestion, Paperclip, Sparkle, Square, SquareTerminal, X, Zap } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { Attachment } from '../../../shared/api.ts'
-import { commandNamed, runTyped, slashAt } from '../commands.ts'
+import { commandNamed, runFirst, runTyped, slashAt } from '../commands.ts'
 import { useT, type Key } from '../i18n.ts'
 import { api, fail, save, send, setDraft, useDraft, useNexus } from '../store.ts'
 import { ColorWheel } from './ColorWheel.tsx'
@@ -22,7 +22,7 @@ async function read(f: File): Promise<Attachment> {
 export async function addFiles(files: Iterable<File>, current: Attachment[]) { try { setDraft({ attachments: [...current, ...await Promise.all([...files].map(read))].slice(0, 20) }) } catch (e) { fail(e) } }
 
 export function Composer({ busy }: { busy: boolean }) {
-  const t = useT(), d = useDraft(), { models, pickedModel, active, projectId, settings } = useNexus(), { mode, engine } = settings.promptOp
+  const t = useT(), d = useDraft(), { models, pickedModel, active, projectId, settings, queued } = useNexus(), waiting = queued[active ?? ''] ?? [], { mode, engine } = settings.promptOp
   const box = useRef<HTMLTextAreaElement>(null), file = useRef<HTMLInputElement>(null)
   const [route, setRoute] = useState<Route | null>(null), [report, setReport] = useState<Pick<Optimized, 'changes' | 'ambiguities' | 'tokensBefore' | 'tokensAfter'> | null>(null), [showOriginal, setShow] = useState(false), [working, setWorking] = useState(false)
   const hasImages = d.attachments.some(a => a.kind === 'image'), hasPdf = d.attachments.some(a => a.kind === 'pdf'), full = !!d.text.trim() || d.attachments.length > 0
@@ -47,22 +47,23 @@ export function Composer({ busy }: { busy: boolean }) {
   }
   // Commands: a menu over the box while a "/" is being typed.
   const spot = useRef<HTMLSpanElement>(null), [offline, setOffline] = useState(false), [caret, setCaret] = useState(0), [hidden, setHidden] = useState<string | null>(null), [at, setAt] = useState(0), [wheel, setWheel] = useState<{ from: number; to: number } | null>(null), closeWheel = useCallback(() => setWheel(null), [])
-  const slash = hidden === d.text || busy && !d.text.startsWith('/') ? null : slashAt(d.text, Math.min(caret, d.text.length)), on = slash ? Math.min(at, slash.items.length - 1) : 0
+  const slash = hidden === d.text ? null : slashAt(d.text, Math.min(caret, d.text.length)), on = slash ? Math.min(at, slash.items.length - 1) : 0
   useEffect(() => setAt(0), [d.text])
   useEffect(() => { const type = () => { const el = box.current!; el.focus(); el.setSelectionRange(el.value.length, el.value.length); setCaret(el.value.length); setHidden(null) }; addEventListener('nexus:type', type); return () => removeEventListener('nexus:type', type) }, [])
   const write = (text: string, to = text.length) => { setDraft({ text, original: null }); setCaret(to); requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(to, to) }) }
   const pick = (i: number) => {
     const x = slash?.items[i]; if (!slash || !x) return
-    if (slash.command) { const c = slash.command; write(''); c.run!(x.id); return }
-    const c = commandNamed(x.id)!, rest = d.text.slice(0, slash.from) + d.text.slice(caret)
-    if (c.choices) write(`/${c.name} `)
+    const before = d.text.slice(0, slash.from), after = d.text.slice(caret), put = (s: string) => write(before + s + after, before.length + s.length)
+    if (slash.command) { write(before + after.trimStart(), before.length); slash.command.run!(x.id); return }
+    const c = commandNamed(x.id)!, rest = before + after
+    if (c.choices) put(`/${c.name} `)
     else if (c.tool === 'color') { setWheel({ from: slash.from, to: caret }); setHidden(d.text) }
     else if (c.native) { write(`/${c.name}`); setHidden(`/${c.name}`); if (!busy) void send() }
-    else if (c.fill) write(c.fill[settings.language === 'fr' ? 1 : 0])
+    else if (c.fill) put(c.fill[settings.language === 'fr' ? 1 : 0])
     else { write(rest, slash.from); if (c.tool === 'folder') document.querySelector<HTMLElement>('[data-folder]')?.click(); else if (c.tool === 'attach') file.current!.click(); else if (c.tool === 'palette') useNexus.setState({ palette: true }); else c.run?.('') }
   }
   const colour = (text: string) => { if (!wheel) return; const before = d.text.slice(0, wheel.from), after = d.text.slice(wheel.to), put = `${text}${/^\s/.test(after) ? '' : ' '}`; setWheel(null); write(before + put + after, before.length + put.length) }
-  const go = () => { if (working) return; if (runTyped(d.text)) return; void send() }
+  const go = () => { if (working) return; const text = runFirst(d.text); if (text !== d.text.trimStart()) setDraft({ text, original: null }); if (runTyped(text)) return; if (text.trim() || d.attachments.length) void send() }
   const key = (e: KeyboardEvent) => {
     if (e.nativeEvent.isComposing) return
     if (slash) {
@@ -70,7 +71,7 @@ export function Composer({ busy }: { busy: boolean }) {
       if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) { e.preventDefault(); return pick(on) }
       if (e.key === 'Escape') { e.preventDefault(); return setHidden(d.text) }
     }
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!busy) go() }
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!busy || ((e.ctrlKey || e.metaKey) && full)) go() }
   }
   const found = [...new Set(d.text.match(/#[0-9a-f]{6}\b/gi) ?? [])].slice(0, 12)
   const changed = d.original !== null && d.original.trim() !== d.text.trim()
@@ -85,6 +86,7 @@ export function Composer({ busy }: { busy: boolean }) {
         <button type="button" aria-pressed={settings.concise !== 'off'} aria-label={`${t('concise')}: ${t(`cc.${settings.concise}`)}`} title={`${t('concise')}: ${t(`cc.${settings.concise}`)}. ${t(`ccn.${settings.concise}`)}`} onClick={() => save({ concise: CONCISE[(CONCISE.indexOf(settings.concise) + 1) % CONCISE.length]! })} className={`press flex items-center gap-1.5 px-2.5 py-1.5 text-[0.9rem] ${settings.concise === 'off' ? 'text-muted hover:text-text' : 'text-accent'}`}><Zap size={15} fill={settings.concise === 'max' ? 'currentColor' : 'none'} />{settings.concise !== 'off' && t(`cc.${settings.concise}`)}</button>
         <button type="button" aria-pressed={settings.asks !== 'off'} aria-label={`${t('asks')}: ${t(`as.${settings.asks}`)}`} title={`${t('asks')}: ${t(`as.${settings.asks}`)}. ${t(`asn.${settings.asks}`)}`} onClick={() => save({ asks: ASKS[(ASKS.indexOf(settings.asks) + 1) % ASKS.length]! })} className={`press flex items-center gap-1.5 border-l border-line px-2.5 py-1.5 text-[0.9rem] ${settings.asks === 'off' ? 'text-muted hover:text-text' : 'text-accent'}`}><MessageCircleQuestion size={15} />{settings.asks === 'first' && t('as.first')}</button>
         <button type="button" aria-pressed={settings.web} aria-label={t('web')} title={`${t('web')}: ${t(settings.web ? 'webOn' : 'webOff')}`} onClick={() => save({ web: !settings.web })} className={`press border-l border-line px-2.5 py-1.5 ${settings.web ? 'text-accent' : 'text-muted hover:text-text'}`}><Globe size={15} /></button>
+        <button type="button" aria-pressed={settings.access} aria-label={t('access')} title={`${t('access')}: ${t(settings.access ? 'accessOn' : 'accessOff')}`} onClick={() => save({ access: !settings.access })} className={`press border-l border-line px-2.5 py-1.5 ${settings.access ? 'text-accent' : 'text-muted hover:text-text'}`}><SquareTerminal size={15} /></button>
       </div>
       <div className="flex min-w-0 flex-1 items-center justify-end gap-2.5 text-[0.9rem] text-muted">
         <span className={`truncate ${route && !pickedModel && full ? 'see rounded-ctl bg-surface px-2.5 py-1' : ''}`} aria-live="polite">{route && !pickedModel && full && `${t(`t.${route.classification.task}` as Key)}: ${route.model.name}, ${t(`r.${route.reasons[0]}` as Key)}`}</span>
@@ -98,14 +100,16 @@ export function Composer({ busy }: { busy: boolean }) {
       {report.ambiguities.length > 0 && <ul className="mt-1 flex flex-wrap gap-x-4 text-muted">{report.ambiguities.map((a, i) => <li key={i}>{t(`a.${a.id}` as Key)}{a.excerpt && <span className="text-glow"> {a.excerpt}</span>}</li>)}</ul>}
       {showOriginal && <p className="mt-2 max-h-40 overflow-y-auto border-t border-line pt-2 whitespace-pre-wrap text-muted select-text">{d.original}</p>}
     </div>}
+    {waiting.length > 0 && <ul aria-label={t('queued')} className="rise mb-2 grid gap-1 px-1 text-[0.9rem] text-muted">{waiting.map((x, i) => <li key={i} className="flex items-center gap-2"><Clock3 size={14} className="shrink-0 text-accent" /><span className="truncate text-text">{x}</span><span className="shrink-0">{t('queuedNote')}</span></li>)}</ul>}
     <div className="relative">{slash && !wheel && <SlashMenu slash={slash} on={on} setOn={setAt} pick={pick} />}<span ref={spot} aria-hidden className="absolute top-0 left-6" /><Pop open={!!wheel} stays tall={560} anchor={spot} onClose={closeWheel} className="wheel-pop">{wheel && <ColorWheel onPick={colour} />}</Pop>
     <div data-perch="1" className={`composer ${working ? 'working' : ''} rounded-card border border-line bg-surface transition-[border-color,box-shadow] duration-300 focus-within:border-accent/60`}>
       {d.attachments.length > 0 && <ul className="flex flex-wrap gap-2 px-3 pt-3">{d.attachments.map((a, i) => <li key={i} className="flex items-center gap-2 rounded-ctl border border-line py-1 pr-1 pl-2 text-[0.9rem]">{a.kind === 'image' ? <img alt="" src={`data:${a.mime};base64,${a.data}`} className="size-7 rounded object-cover" /> : <FileText size={15} className="text-muted" />}<span className="max-w-44 truncate">{a.name}</span><Icon label={`${t('detach')} ${a.name}`} className="size-6!" onClick={() => setDraft({ attachments: d.attachments.filter((_, j) => j !== i) })}><X size={13} /></Icon></li>)}</ul>}
       <div className="flex items-end gap-2 p-2">
         <Icon label={t('attach')} className="size-9!" onClick={() => file.current!.click()}><Paperclip size={18} /></Icon><input ref={file} type="file" multiple hidden onChange={e => { void addFiles([...e.target.files!], d.attachments); e.target.value = '' }} />
-        <textarea ref={box} rows={1} aria-label={t('write')} placeholder={t('write')} value={d.text} readOnly={working} aria-autocomplete="list" aria-controls={slash ? 'slash' : undefined} aria-activedescendant={slash ? `slash-${on}` : undefined} onChange={e => { setDraft({ text: e.target.value }); setCaret(e.target.selectionStart); setHidden(null) }} onSelect={e => setCaret(e.currentTarget.selectionStart)}
+        <textarea ref={box} rows={1} aria-label={t('write')} placeholder={t(busy ? 'writeBusy' : 'write')} value={d.text} readOnly={working} aria-autocomplete="list" aria-controls={slash ? 'slash' : undefined} aria-activedescendant={slash ? `slash-${on}` : undefined} onChange={e => { setDraft({ text: e.target.value }); setCaret(e.target.selectionStart); setHidden(null) }} onSelect={e => setCaret(e.currentTarget.selectionStart)}
           onPaste={e => { if (e.clipboardData.files.length) { e.preventDefault(); void addFiles([...e.clipboardData.files], d.attachments) } }}
           onKeyDown={key} className="max-h-[40vh] min-h-9 flex-1 resize-none bg-transparent py-1.5 leading-6 select-text" />
+        {busy && full && <button type="button" title={t('sendNow')} aria-label={t('sendNow')} disabled={working} onClick={go} className="press flex h-9 shrink-0 items-center gap-2 rounded-full border border-line px-3 text-[0.86rem] text-muted hover:text-text">{t('ctrlEnter')}<ArrowUp size={16} className="text-accent" /></button>}
         {busy ? <button type="button" aria-label={t('stop')} title={t('stop')} onClick={() => api.stop(active!)} className="pop-in grid size-9 shrink-0 place-items-center rounded-full border border-accent text-accent"><Square size={13} fill="currentColor" /></button>
           : <button type="button" aria-label={t('send')} title={t('send')} disabled={!full || working} onClick={go} className="send grid size-9 shrink-0 place-items-center rounded-full bg-accent text-on-accent transition-colors enabled:hover:bg-glow"><ArrowUp size={18} strokeWidth={2.4} /></button>}
       </div>

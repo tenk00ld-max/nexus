@@ -1,5 +1,5 @@
 import type { Effort, Model, ProviderId } from '@nexus/core'
-import type { Attachment, PlanUsage, ProviderStatus, Settings, Trace } from '../shared/api.ts'
+import type { Access, Attachment, PlanUsage, ProviderStatus, Settings, Trace } from '../shared/api.ts'
 
 export interface Turn { role: 'user' | 'assistant'; text: string; attachments: Attachment[] }
 export interface ChatRequest {
@@ -12,6 +12,11 @@ export interface ChatRequest {
   extras?: Settings['claude']
   effort?: Effort
   web?: boolean
+  /** Gives a way to hand over a message while the answer is being written. `say` returns false once it is too late; `read` tells which were taken in. */
+  hear?(say: (m: Turn) => boolean, open: boolean): void
+  read?(said: string): void
+  /** Asks the person. Without it, Claude has no way to act on this PC beyond the open folder. */
+  permit?(a: Access, gone: AbortSignal): Promise<boolean>
   signal: AbortSignal
   onText(delta: string): void
   onUsage?(u: PlanUsage[]): void

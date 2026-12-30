@@ -1,11 +1,11 @@
 import { create } from 'zustand'
-import type { Attachment, Category, Conversation, Message, PlanUsage, Project, ProviderStatus, RemoteApi, Settings, UpdateState } from '../../shared/api.ts'
+import type { AccessAsk, Attachment, Category, Conversation, Message, PlanUsage, Project, ProviderStatus, RemoteApi, Settings, UpdateState } from '../../shared/api.ts'
 import type { Mood } from '@nexus/buddy'
 import type { Model } from '@nexus/core'
 
 declare global { interface Window { nexus: RemoteApi } }
 export const api = window.nexus
-export type View = 'workspace' | 'agents' | 'brain' | 'emerald' | 'projects' | 'claude' | 'integrations' | 'settings'
+export type View = 'workspace' | 'agents' | 'brain' | 'emerald' | 'projects' | 'claude' | 'integrations' | 'link' | 'settings'
 export interface Draft { text: string; attachments: Attachment[]; original: string | null }
 const EMPTY: Draft = { text: '', attachments: [], original: null }
 
@@ -24,10 +24,14 @@ interface State {
   temporary: boolean
   /** A page Claude made, shown over everything. */
   preview: { html: string; name: string } | null
+  /** What Claude waits to be allowed. */
+  asks: AccessAsk[]
+  /** Sent while the AI works and not read yet, by conversation. */
+  queued: Record<string, string[]>
   /** What the buddy acts out. */
   mood: Mood
 }
-export const useNexus = create<State>(() => ({ ready: false, view: 'workspace', settings: null as unknown as Settings, models: [], status: null, usage: [], conversations: [], categories: [], projects: [], active: null, projectId: null, messages: [], drafts: {}, pickedModel: null, notice: null, update: null, history: localStorage.folded !== '1' && innerWidth > 900, temporary: false, preview: null, mood: 'free' }))
+export const useNexus = create<State>(() => ({ ready: false, view: 'workspace', settings: null as unknown as Settings, models: [], status: null, usage: [], conversations: [], categories: [], projects: [], active: null, projectId: null, messages: [], drafts: {}, pickedModel: null, notice: null, update: null, history: localStorage.folded !== '1' && innerWidth > 900, temporary: false, preview: null, asks: [], queued: {}, mood: 'free' }))
 useNexus.subscribe((s, was) => { if (s.history !== was.history) localStorage.folded = s.history ? '0' : '1' })
 const { setState: set, getState: get } = useNexus
 
@@ -48,7 +52,7 @@ export async function save(patch: Partial<Omit<Settings, 'claudePath'>>) {
 }
 export async function load() {
   const [settings, conversations, categories, projects] = await Promise.all([api.settings(), api.conversations(), api.categories(), api.projects()])
-  kept = settings.theme; set({ settings, conversations, categories, projects, ready: true, update: await api.updateState() }); void refreshAIs()
+  kept = settings.theme; set({ settings, conversations, categories, projects, ready: true, asks: await api.asks(), update: await api.updateState() }); void refreshAIs()
 }
 /** The plan as Claude Code names it, with a capital. */
 export const planName = (plan: string) => plan[0]!.toUpperCase() + plan.slice(1)
@@ -81,6 +85,9 @@ api.onEvent(e => {
   // The buddy follows whichever answer is moving, on screen or not.
   if (e.type === 'delta') { if (s.mood !== 'write') set({ mood: 'write' }) } else if (e.type === 'message' && e.message.role === 'assistant') set({ mood: ({ streaming: e.message.text ? 'write' : 'think', done: 'happy', error: 'sad', stopped: 'free' } as const)[e.message.status] })
   if (e.type === 'trace') { if (e.conversationId === s.active) set({ messages: s.messages.map(m => m.id === e.messageId ? { ...m, trace: e.trace } : m) }); return }
+  if (e.type === 'asks') return set({ asks: e.asks })
+  if (e.type === 'queued') return set({ queued: { ...s.queued, [e.conversationId]: e.texts } })
+  if (e.type === 'gone') return set({ messages: s.messages.filter(m => m.id !== e.messageId) })
   if (e.type === 'usage') set({ usage: e.usage })
   else if (e.type === 'conversations') void api.conversations().then(conversations => { set({ conversations }); const a = get().active; if (a && !get().temporary && !conversations.some(c => c.id === a)) void open(null) })
   else if (e.type === 'update') set({ update: e.update })

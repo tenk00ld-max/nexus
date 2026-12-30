@@ -1,4 +1,5 @@
 import type { Connector, Plugin } from '../shared/api.ts'
+import { LINK } from '../shared/link.ts'
 import { ProviderError } from './provider.ts'
 
 type Run = (args: string[], timeout?: number) => Promise<{ code: number | null; out: string; err: string }>
@@ -35,6 +36,7 @@ export function readCatalogue(out: string): Catalogue {
 
 /** Services whose own address is known to answer Claude. The rest comes from the public registry. */
 const KNOWN: [name: string, title: string, url: string, description: string][] = [
+  ['link', 'Link', `${LINK}/mcp`, 'Several AIs and several people on one project, without stepping on each other.'],
   ['notion', 'Notion', 'https://mcp.notion.com/mcp', 'Search, read and write Notion pages and databases.'], ['linear', 'Linear', 'https://mcp.linear.app/mcp', 'Issues, projects and comments of Linear.'],
   ['figma', 'Figma', 'https://mcp.figma.com/mcp', 'Read Figma designs and turn them into code.'], ['canva', 'Canva', 'https://mcp.canva.com/mcp', 'Find, create and export Canva designs.'],
   ['atlassian', 'Atlassian', 'https://mcp.atlassian.com/v1/mcp', 'Jira issues and Confluence pages.'], ['stripe', 'Stripe', 'https://mcp.stripe.com', 'Payments, customers and documentation of Stripe.'],

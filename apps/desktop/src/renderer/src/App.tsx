@@ -1,6 +1,7 @@
 import { BUBBLES, isDark, PANELS, themeVars } from '@nexus/core'
 import { ArrowLeft, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef } from 'react'
+import { AccessElsewhere } from './components/AccessCard.tsx'
 import { BuddyLayer } from './components/BuddyLayer.tsx'
 import { Gear } from './components/Gear.tsx'
 import { Launch } from './components/Launch.tsx'
@@ -14,6 +15,7 @@ import { forgetWallpaper, paintWallpaper } from './wallpaper.ts'
 import { Agents } from './views/Agents.tsx'
 import { Claude } from './views/Claude.tsx'
 import { Integrations } from './views/Integrations.tsx'
+import { Link } from './views/Link.tsx'
 import { Projects } from './views/Projects.tsx'
 import { SettingsView } from './views/Settings.tsx'
 import { Workspace } from './views/Workspace.tsx'
@@ -47,7 +49,8 @@ function Shell() {
     {buddy.enabled && <BuddyLayer />}
     {home ? <main className="h-full"><Workspace /></main> : <div className="flex h-full flex-col">
       <header className="drag chrome flex h-13 shrink-0 items-center gap-1 px-3"><button type="button" onClick={() => useNexus.setState({ view: 'workspace' })} className="back frame flex h-8 items-center gap-2 px-3 text-[0.93rem] text-muted transition-colors hover:text-text"><ArrowLeft size={16} />{t('workspace')}</button><Gear /></header>
-      <main key={view} className="arrive min-h-0 flex-1">{view === 'agents' ? <Agents /> : view === 'projects' ? <Projects /> : view === 'claude' ? <Claude /> : view === 'integrations' ? <Integrations /> : view === 'settings' ? <SettingsView /> : <Later title={view} text={`${view}Later`} />}</main></div>}
+      <main key={view} className="arrive min-h-0 flex-1">{view === 'agents' ? <Agents /> : view === 'projects' ? <Projects /> : view === 'claude' ? <Claude /> : view === 'integrations' ? <Integrations /> : view === 'link' ? <Link /> : view === 'settings' ? <SettingsView /> : <Later title={view} text={`${view}Later`} />}</main></div>}
+    <AccessElsewhere />
     <Launch />
     <Palette />
     <Preview />

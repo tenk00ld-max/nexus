@@ -20,6 +20,11 @@ export interface Trace {
   /** Tokens the answer took: new ones read, ones read again from the cache (ten times cheaper or more), written. */
   spent?: { read: number; cached: number; written: number }
 }
+/** Something Claude wants to do on this PC and may not do alone. */
+export interface Access { kind: 'run' | 'read' | 'write' | 'page'; /** The command, path or address, whole. */ what: string; /** In Claude's own words. */ why: string; /** What would be written. */ detail: string }
+export interface AccessAsk extends Access { id: string; conversationId: string }
+/** `always` lasts for this conversation, until NEXUS closes, and for this kind of action only. */
+export type AccessAnswer = 'once' | 'always' | 'no'
 /** A subject the person sorts conversations under. */
 export interface Category { id: string; name: string; color: string }
 export interface Conversation { id: string; title: string; projectId: string | null; categoryId: string | null; pinned: boolean; updatedAt: number; /** Never listed, and gone as soon as it is left. */ temporary: boolean }
@@ -51,6 +56,8 @@ export interface Settings {
   split: Split
   /** Lets Claude search the web. With a folder open it may search, but not open pages: a page could otherwise make it send files away. */
   web: boolean
+  /** Lets Claude ask to run commands, and to open files and pages, on this PC. Nothing runs without a yes. */
+  access: boolean
   /** What Claude Code may bring from the person's own set-up. A connector works only once it is allowed by name. */
   claude: { skills: boolean; connectors: boolean; allowed: string[] }
 }
@@ -72,6 +79,12 @@ export type ChatEvent =
   | { type: 'conversation'; conversation: Conversation }
   | { type: 'trace'; conversationId: string; messageId: string; trace: Trace }
   | { type: 'usage'; usage: PlanUsage[] }
+  /** Every request still waiting for the person. */
+  | { type: 'asks'; asks: AccessAsk[] }
+  /** Messages sent while the AI works, until it reads them. */
+  | { type: 'queued'; conversationId: string; texts: string[] }
+  /** An answer that had not begun is gone: it starts again under a new message. */
+  | { type: 'gone'; messageId: string }
   /** The list changed as a whole: earlier Claude Code conversations were brought in. */
   | { type: 'conversations' }
   | { type: 'update'; update: UpdateState }
@@ -100,6 +113,10 @@ export interface NexusApi {
   send(r: SendRequest): Promise<{ conversationId: string }>
   retry(conversationId: string, model: string | null): Promise<void>
   stop(conversationId: string): void
+  asks(): AccessAsk[]
+  answerAsk(id: string, how: AccessAnswer): void
+  /** Address of the Link site. */
+  linkAddress(): string
   /** Sends a message again with other words. What followed it is kept: the new version then goes on in a copy. */
   editMessage(messageId: string, text: string, model: string | null): Promise<{ conversationId: string }>
   /** Copies a conversation up to this message, to try another way without losing the first. */
@@ -149,6 +166,6 @@ export interface NexusApi {
   installUpdate(): Promise<void>
   about(): { version: string; dataFolder: string }
 }
-export const METHODS: (keyof NexusApi)[] = ['settings', 'saveSettings', 'pickClaude', 'connectClaude', 'forgetClaude', 'status', 'models', 'conversations', 'categories', 'saveCategory', 'deleteCategory', 'pickWorkFolder', 'searchConversations', 'messages', 'editConversation', 'deleteConversation', 'send', 'retry', 'stop', 'editMessage', 'fork', 'splitOff', 'findPlugins', 'installedPlugins', 'changePlugin', 'addOfficialPlugins', 'findConnectors', 'connectors', 'addConnector', 'removeConnector', 'signInConnector', 'previewPage', 'previewRoute', 'routes', 'clearRoutes', 'optimizeLocally', 'optimizeWithClaude', 'openCrystal', 'projects', 'saveProject', 'pickProjectFolder', 'forgetProjectFolder', 'deleteProject', 'exportTheme', 'importTheme', 'exportData', 'eraseData', 'fileData', 'openFile', 'showFile', 'openPage', 'saveText', 'news', 'newsSeen', 'fetchSkin', 'updateState', 'checkForUpdate', 'installUpdate', 'about']
+export const METHODS: (keyof NexusApi)[] = ['settings', 'saveSettings', 'pickClaude', 'connectClaude', 'forgetClaude', 'status', 'models', 'conversations', 'categories', 'saveCategory', 'deleteCategory', 'pickWorkFolder', 'searchConversations', 'messages', 'editConversation', 'deleteConversation', 'send', 'retry', 'stop', 'asks', 'answerAsk', 'linkAddress', 'editMessage', 'fork', 'splitOff', 'findPlugins', 'installedPlugins', 'changePlugin', 'addOfficialPlugins', 'findConnectors', 'connectors', 'addConnector', 'removeConnector', 'signInConnector', 'previewPage', 'previewRoute', 'routes', 'clearRoutes', 'optimizeLocally', 'optimizeWithClaude', 'openCrystal', 'projects', 'saveProject', 'pickProjectFolder', 'forgetProjectFolder', 'deleteProject', 'exportTheme', 'importTheme', 'exportData', 'eraseData', 'fileData', 'openFile', 'showFile', 'openPage', 'saveText', 'news', 'newsSeen', 'fetchSkin', 'updateState', 'checkForUpdate', 'installUpdate', 'about']
 /** The same methods seen from the window: every call is asynchronous. */
 export type RemoteApi = { [K in keyof NexusApi]: (...a: Parameters<NexusApi[K]>) => Promise<Awaited<ReturnType<NexusApi[K]>>> } & { onEvent(f: (e: ChatEvent) => void): () => void }

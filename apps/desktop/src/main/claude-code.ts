@@ -1,12 +1,13 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, version } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { CLAUDE_MODELS } from '@nexus/core'
 import type { PlanUsage, Trace } from '../shared/api.ts'
-import { ProviderError, withFiles, type ChatRequest, type Provider } from './provider.ts'
+import { accessOf, accessRule } from './access.ts'
+import { ProviderError, withFiles, type ChatRequest, type Provider, type Turn } from './provider.ts'
 
 export interface Launcher { command: string; prefix: string[] }
 /**
@@ -45,9 +46,9 @@ export const runClaude = (chosen: string | null, cwd: string, args: string[], ti
   c.stdout.setEncoding('utf8').on('data', d => { out += d }); c.stderr.setEncoding('utf8').on('data', d => { err += d }); c.on('error', e => fail(new ProviderError('missing', e.message))); c.on('close', code => done({ code, out: out.trim(), err: err.trim() }))
 })
 /** What a tool was used on, in a few words. */
-const target = (name: string, i: any): string => { const v = name === 'WebSearch' ? i?.query : name === 'WebFetch' ? i?.url : name === 'Skill' ? i?.skill ?? i?.command : i?.file_path ? String(i.file_path).split(/[\\/]/).at(-1) : i?.pattern; return typeof v === 'string' ? v.slice(0, 200) : '' }
+const target = (name: string, i: any): string => { const v = name === 'Bash' || name === 'PowerShell' ? i?.command : name === 'WebSearch' ? i?.query : name === 'WebFetch' ? i?.url : name === 'Skill' ? i?.skill ?? i?.command : i?.file_path ? String(i.file_path).split(/[\\/]/).at(-1) : i?.pattern; return typeof v === 'string' ? v.slice(0, 200) : '' }
 
-export function claudeCode(o: { path: () => string | null; emptyFolder: string }): Provider {
+export function claudeCode(o: { path: () => string | null; emptyFolder: string; /** Where pictures of windows go. */ look?: string }): Provider {
   const run = (args: string[]) => runClaude(o.path(), o.emptyFolder, args)
   return {
     id: 'claude-code',
@@ -67,26 +68,46 @@ export function claudeCode(o: { path: () => string | null; emptyFolder: string }
       const l = findClaude(o.path()); if (!l) return Promise.reject(new ProviderError('missing'))
       // Reading and writing stay inside the folder: Claude Code refuses any other path unless a rule allows it, and none does.
       const write = !!r.folder && !!r.write, x = r.extras ?? { skills: false, connectors: false, allowed: [] }, connectors = x.connectors ? x.allowed.map(toolPrefix) : []
-      const web = !r.web ? [] : r.folder || connectors.length ? ['WebSearch'] : ['WebSearch', 'WebFetch'] // an opened page could tell it to send files or a connector's data away in an address
-      const tools = [...(r.folder ? ['Read', 'Glob', 'Grep'] : []), ...(write ? ['Write', 'Edit'] : []), ...(x.skills ? ['Skill'] : []), ...web].join(','), rules = [...web, ...(write ? ['Edit(./**)'] : []), ...(x.skills ? ['Skill'] : []), ...connectors].join(',')
+      const web = !r.web ? [] : r.permit || r.folder || connectors.length ? ['WebSearch'] : ['WebSearch', 'WebFetch'] // an opened page could tell it to send files or a connector's data away in an address
+      const look = r.permit && process.platform === 'win32' && o.look || null
+      const local = r.permit ? ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash', ...(process.platform === 'win32' ? ['PowerShell'] : []), ...(r.web ? ['WebFetch'] : [])] : []
+      const tools = [...new Set([...(r.folder ? ['Read', 'Glob', 'Grep'] : []), ...(write ? ['Write', 'Edit'] : []), ...(x.skills ? ['Skill'] : []), ...web, ...local])].join(','), rules = [...web, ...(write ? ['Edit(./**)'] : []), ...(x.skills ? ['Skill'] : []), ...connectors].join(',')
       const args = [...l.prefix, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
-        '--model', r.model, ...(r.effort ? ['--effort', r.effort] : []), '--system-prompt', r.system, '--tools', tools, ...(rules ? ['--allowedTools', rules] : []), '--settings', '{"showThinkingSummaries":true}', ...(x.connectors ? [] : ['--strict-mcp-config']), '--setting-sources', x.skills || x.connectors ? 'user' : '',
+        '--model', r.model, ...(r.effort ? ['--effort', r.effort] : []), '--system-prompt', r.system + (r.permit ? accessRule({ system: process.platform === 'win32' ? version() : process.platform, home: homedir(), folder: r.folder ?? null, look: look && join(look, 'look.ps1') }) : ''), '--tools', tools, ...(rules ? ['--allowedTools', rules] : []), '--settings', JSON.stringify({ showThinkingSummaries: true, ...(r.permit ? { permissions: { ask: ['Bash', 'PowerShell', 'WebFetch'] } } : {}) }), // asked every time, even if the person's own Claude Code settings allow it
+        ...(r.hear ? ['--replay-user-messages'] : []), ...(r.permit ? ['--permission-mode', 'default', '--permission-prompt-tool', 'stdio', ...(look ? ['--add-dir', look] : [])] : []), ...(x.connectors ? [] : ['--strict-mcp-config']), '--setting-sources', x.skills || x.connectors ? 'user' : '',
         ...(r.session ? [r.session.resume ? '--resume' : '--session-id', r.session.id] : ['--no-session-persistence'])]
       const before = r.history.length ? `<earlier_conversation>\n${r.history.map(t => `<${t.role}>\n${withFiles(t)}\n</${t.role}>`).join('\n')}\n</earlier_conversation>\n\n` : ''
-      const content = [...r.message.attachments.filter(a => a.kind === 'image').map(a => ({ type: 'image', source: { type: 'base64', media_type: a.mime, data: a.data } })), ...r.message.attachments.filter(a => a.kind === 'pdf').map(a => ({ type: 'document', title: a.name, source: { type: 'base64', media_type: a.mime, data: a.data } })), { type: 'text', text: before + withFiles(r.message) }]
+      const files = (m: Turn) => [...m.attachments.filter(a => a.kind === 'image').map(a => ({ type: 'image', source: { type: 'base64', media_type: a.mime, data: a.data } })), ...m.attachments.filter(a => a.kind === 'pdf').map(a => ({ type: 'document', title: a.name, source: { type: 'base64', media_type: a.mime, data: a.data } }))], content = [...files(r.message), { type: 'text', text: before + withFiles(r.message) }]
       return new Promise<void>((done, fail) => {
         if (r.signal.aborted) return done()
         const c = spawn(l.command, args, { cwd: r.folder ?? o.emptyFolder, env: env(), windowsHide: true })
         let err = '', result: { is_error?: boolean; result?: string; errors?: string[] } | null = null, streamed = false, separate = false, told = 0
         const cwd = r.folder ?? o.emptyFolder, trace: Trace = { program: 'Claude Code', version: null, folder: r.folder ?? null, tools: [], known: [], skills: [], connectors: [], files: [] }, writing = new Map<string, string>(), tell = () => r.onTrace?.(structuredClone(trace))
-        const stop = () => { c.kill() }; r.signal.addEventListener('abort', stop, { once: true })
+        const stop = () => { if (r.permit && process.platform === 'win32' && c.pid) spawn('taskkill', ['/pid', String(c.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => c.kill()); else c.kill() }, asking = new Map<string, AbortController>() // a command it started goes with it
+        const say = (o: unknown) => { if (c.stdin.writable) c.stdin.write(JSON.stringify(o) + '\n') }
+        const decide = async (id: string, q: any) => {
+          const a = q?.subtype === 'can_use_tool' ? accessOf(String(q.tool_name), q.input) : null, gone = new AbortController(); asking.set(id, gone)
+          const yes = !!a && await r.permit!(a, gone.signal); asking.delete(id)
+          say({ type: 'control_response', response: { subtype: 'success', request_id: id, response: yes ? { behavior: 'allow', updatedInput: q.input } : { behavior: 'deny', message: a ? 'The person said no.' : 'Not allowed in NEXUS.' } } })
+        }
+        r.signal.addEventListener('abort', stop, { once: true })
         c.stderr.on('data', d => { err = (err + d).slice(-4000) })
         c.on('error', e => fail(new ProviderError('missing', e.message)))
         c.stdin.on('error', () => {}) // the program may leave before reading; 'close' reports why
-        c.stdin.end(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n')
+        say({ type: 'user', message: { role: 'user', content } }); if (!r.permit && !r.hear) c.stdin.end() // left open, it carries the answers to its requests and what the person adds
+        const later: string[] = []; let begun = false, open = true, leave: NodeJS.Timeout | undefined
+        r.hear?.(m => { if (!open || !c.stdin.writable) return false; later.push(m.text); say({ type: 'user', message: { role: 'user', content: [...files(m), { type: 'text', text: withFiles(m) }] } }); return true }, true)
         const lines = createInterface({ input: c.stdout })
         lines.on('line', line => {
           let e: any; try { e = JSON.parse(line) } catch { return }
+          if (e.type === 'user' && e.isReplay) { // said again by the program at the moment Claude reads it
+            clearTimeout(leave); if (!begun) { begun = true; return }
+            const said = (Array.isArray(e.message?.content) ? e.message.content : [{ text: e.message?.content }]).map((x: any) => typeof x?.text === 'string' ? x.text : '').join('\n'), left = later.filter(t => !said.includes(t))
+            if (left.length === later.length) return
+            later.splice(0, later.length, ...left); r.read?.(said); trace.steps = []; trace.files = []; trace.skills = []; delete trace.thought; delete trace.spent; separate = false; return tell()
+          }
+          if (e.type === 'control_request' && r.permit) return void decide(String(e.request_id), e.request)
+          if (e.type === 'control_cancel_request') return asking.get(String(e.request_id))?.abort()
           if (e.type === 'system' && e.subtype === 'init') {
             const names = (v: unknown) => Array.isArray(v) ? v.filter((n): n is string => typeof n === 'string') : []
             trace.version = typeof e.claude_code_version === 'string' ? e.claude_code_version : null; trace.tools = names(e.tools).filter(t => !t.startsWith('mcp__')); trace.known = x.skills ? names(e.skills) : []
@@ -114,7 +135,8 @@ export function claudeCode(o: { path: () => string | null; emptyFolder: string }
             const t = e.event?.delta; if (t?.type === 'thinking_delta' && t.thinking && (trace.thought ?? '').length < 30_000) { trace.thought = (trace.thought ?? '') + t.thinking; if (Date.now() - told > 400) { told = Date.now(); tell() } }
             if (e.event?.type === 'content_block_delta' && t?.type === 'text_delta' && t.text) { r.onText((separate ? '\n\n' : '') + t.text); separate = false; streamed = true }
           } else if (e.type === 'result') {
-            result = e; if (trace.thought) tell(); const u = e.usage, n = (v: unknown) => typeof v === 'number' ? v : 0
+            result = e; if (!later.length) { open = false; c.stdin.end() } clearTimeout(leave); leave = setTimeout(() => { if (exit === undefined) stop() }, 8000); leave.unref() // nothing it left running may hold the answer back
+            if (trace.thought) tell(); const u = e.usage, n = (v: unknown) => typeof v === 'number' ? v : 0
             if (u && n(u.input_tokens) + n(u.output_tokens)) { trace.spent = { read: n(u.input_tokens) + n(u.cache_creation_input_tokens), cached: n(u.cache_read_input_tokens), written: n(u.output_tokens) }; tell() }
           }
           else if (e.type === 'rate_limit_event' && r.onUsage) {
@@ -130,7 +152,7 @@ export function claudeCode(o: { path: () => string | null; emptyFolder: string }
           if (result && !result.is_error) { if (!streamed && result.result) r.onText(result.result); return done() }
           fail(reason([err.trim(), ...(result?.errors ?? []), result?.result ?? ''].filter(Boolean).join('\n').slice(0, 1200) || `exit ${exit}`))
         }
-        lines.on('close', () => { drained = true; end() }); c.on('close', code => { exit = code; end() })
+        lines.on('close', () => { drained = true; end() }); c.on('close', code => { exit = code; open = false; clearTimeout(leave); r.hear?.(() => false, false); for (const g of asking.values()) g.abort(); end() })
       })
     }
   }

@@ -2,6 +2,13 @@ import type { News } from './api.ts'
 
 /** Newest first. Written for people, shown once after an update. Add an entry with every version. */
 export const CHANGES: News[] = [
+  { version: '0.8.1', items: [
+    ['Claude can now do things on your PC itself: run commands, open programs, read and write files. It shows you exactly what and waits for your yes.', 'Claude peut maintenant agir lui-même sur ton PC : lancer des commandes, ouvrir des logiciels, lire et écrire des fichiers. Il te montre quoi exactement et attend ton accord.'],
+    ['It can look at the window it opened, to check that its work really runs.', 'Il peut regarder la fenêtre qu’il a ouverte, pour vérifier que son travail marche vraiment.'],
+    ['You can write while Claude works: Ctrl+Enter sends the message, and Claude reads it without stopping.', 'Tu peux écrire pendant que Claude travaille : Ctrl+Entrée envoie le message, et Claude le lit sans s’arrêter.'],
+    ['Several / commands fit in one message, even in the middle of a sentence.', 'Plusieurs commandes / tiennent dans un même message, même au milieu d’une phrase.'],
+    ['Link has its place in NEXUS: the pixel office, tasks, messages, memory and your account.', 'Link a sa place dans NEXUS : le bureau en pixels, les tâches, les messages, la mémoire et ton compte.']
+  ] },
   { version: '0.8.0', items: [
     ['New model menu: the newest Claude first, arrows to go back to an older version, and the effort just below.', 'Nouveau menu des modèles : les derniers Claude en premier, des flèches pour prendre une ancienne version, et l’effort juste en dessous.'],
     ['Change the subject and NEXUS opens another conversation by itself. You can turn this off in Settings.', 'Tu parles d’autre chose ? NEXUS ouvre tout seul une autre discussion. Ça se coupe dans Réglages.'],

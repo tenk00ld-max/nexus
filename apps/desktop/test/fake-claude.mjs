@@ -2,6 +2,7 @@
 // Stands in for Claude Code: same arguments, same output lines. The message steers it.
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
 const a = process.argv.slice(2), opt = n => a[a.indexOf(n) + 1], say = o => console.log(JSON.stringify(o))
 if (a[0] === '--version') { console.log('9.9.9 (Claude Code)'); process.exit() }
 if (a[0] === 'auth') { console.log('{ "loggedIn": true, "subscriptionType": "max" }'); process.exit() }
@@ -16,9 +17,11 @@ if (a[0] === 'plugin' || a[0] === 'mcp') {
   else { if (what === 'add') s.servers[a.at(-2)] = a.at(-1); if (what === 'remove') delete s.servers[a.at(-1)]; save(); console.log('done') }
   process.exit()
 }
-const text = JSON.parse(readFileSync(0, 'utf8')).message.content.at(-1).text
+const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator](), next = async () => JSON.parse((await lines.next()).value)
+const text = (await next()).message.content.at(-1).text
 const said = text.split('</earlier_conversation>').pop() // only what is new steers it
 if (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, JSON.stringify({ args: a, text }) + '\n')
+if (a.includes('--replay-user-messages')) say({ type: 'user', message: { content: [{ type: 'text', text }] }, isReplay: true })
 const delta = t => say({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: t } } })
 if (a.includes('--resume') && process.env.FAKE_LOST) { console.error(`No conversation found with session ID: ${opt('--resume')}`); say({ type: 'result', is_error: true }); process.exit(1) }
 if (said.includes('FAIL')) { say({ type: 'result', is_error: true, result: 'Not logged in · Please run /login' }); process.exit(1) }
@@ -37,6 +40,11 @@ if (/^\/(context|compact|usage|recap)/.test(text)) finish(`native ${text}`)
 if (said.includes('ASK')) finish('<title>Star map colours</title>\n\nTwo details first.\n\n```ask\n{"questions":[{"question":"Which style?","options":["Sober","Wild"]},{"question":"Which parts?","options":["Menu","Footer"],"multi":true}]}\n```', { input_tokens: 1200, cache_read_input_tokens: 5000, output_tokens: 90 })
 if (said.includes('SPLIT')) finish('Done with the first one.\n\n```split\n{"tasks":[{"title":"Pancake recipe","prompt":"Give me a pancake recipe"},{"title":"Trip to Lyon","prompt":"Plan two days in Lyon"}]}\n```')
 if (said.includes('THINK')) { const e = event => say({ type: 'stream_event', event }); e({ type: 'content_block_start', content_block: { type: 'thinking' } }); e({ type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: 'I compare the two options first.' } }); if (tools.includes('WebSearch')) use('q', 'WebSearch', { query: 'weather in Lyon' }); finish('It will be sunny in Lyon.') }
+if (said.includes('DO IT')) { // asks before a command and before a file, like the real one
+  const may = async (id, tool_name, input) => { say({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: tool_name, input }] } }); say({ type: 'control_request', request_id: `r-${id}`, request: { subtype: 'can_use_tool', tool_name, input } }); const r = (await next()).response; if (r.request_id !== `r-${id}`) throw new Error('wrong answer'); return r.response.behavior }
+  finish(`node: ${await may('a', 'PowerShell', { command: 'node --version', description: 'Show the version of Node' })}, npm: ${await may('b', 'Bash', { command: 'npm --version' })}, file: ${await may('c', 'Write', { file_path: '/elsewhere/x.txt', content: 'hello' })}, other: ${await may('d', 'mcp__mail__send', {})}`)
+}
+if (said.includes('LISTEN')) { delta('Working on it.'); const m = (await next()).message; say({ type: 'user', message: m, isReplay: true }); say({ type: 'result', is_error: false, result: 'Working on it.' }); finish(`\n\nI also read: ${m.content.at(-1).text}`) }
 if (said.includes('SLOW')) { delta('first part'); await new Promise(r => setTimeout(r, 30000)) }
 say({ type: 'rate_limit_event', rate_limit_info: { unifiedWindows: { five_hour: { utilization: 0.08, resetsAt: 1798581000 }, seven_day: { utilization: 0.42, resetsAt: 1798653600 } } } })
 const reply = `This function reads the folder once and keeps the most recent file. It uses only Node.
@@ -60,5 +68,7 @@ export async function newestFile(folder: string) {
 - **Empty folder:** returns \`null\`.
 - **Missing folder:** throws, so your backup stops instead of saving nothing.
 `
-for (const w of reply.match(/\S+\s*/g)) { delta(w); if (process.env.FAKE_DELAY) await new Promise(r => setTimeout(r, Number(process.env.FAKE_DELAY))) }
-say({ type: 'result', is_error: false, result: reply })
+const tell = async () => { for (const w of reply.match(/\S+\s*/g)) { delta(w); if (process.env.FAKE_DELAY) await new Promise(r => setTimeout(r, Number(process.env.FAKE_DELAY))) }; say({ type: 'result', is_error: false, result: reply }) }
+await tell()
+// What came meanwhile gets its own turn, until nothing more can come.
+for (let l = await lines.next(); !l.done; l = await lines.next()) { const { type, message } = JSON.parse(l.value); if (type === 'user') { say({ type, message, isReplay: true }); await tell() } }

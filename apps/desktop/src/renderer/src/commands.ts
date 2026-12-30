@@ -14,21 +14,22 @@ export interface Command {
   fill?: Two
   /** Goes to Claude Code as it is. */
   native?: boolean
-  /** Opens a tool of the composer, and may be typed in the middle of a sentence. */
+  /** Opens a tool of the composer. */
   tool?: 'color' | 'improve' | 'folder' | 'attach' | 'palette'
-  anywhere?: boolean
 }
 const say = (m: Two) => m[useNexus.getState().settings.language === 'fr' ? 1 : 0]
 const t = (k: Key) => translate(useNexus.getState().settings.language, k)
 const chat = () => { const s = useNexus.getState(); return s.conversations.find(c => c.id === s.active) }
 
 export const COMMANDS: Command[] = [
-  { name: 'color', group: 'nexus', tool: 'color', anywhere: true, what: ['Pick a colour on a wheel and put its code in the message', 'Choisir une couleur sur une roue et mettre son code dans le message'] },
+  { name: 'color', group: 'nexus', tool: 'color', what: ['Pick a colour on a wheel and put its code in the message', 'Choisir une couleur sur une roue et mettre son code dans le message'] },
   { name: 'op', group: 'nexus', tool: 'improve', what: ['Improve what is written with Prompt OP', 'Améliorer ce qui est écrit avec Prompt OP'], choices: () => MODES.map(m => ({ id: m, name: t(m), note: t(`${m}Note` as Key) })), run: m => void save({ promptOp: { ...useNexus.getState().settings.promptOp, mode: m as Mode } }) },
   { name: 'model', group: 'nexus', what: ['Change the model', 'Changer de modèle'], run: id => useNexus.setState({ pickedModel: id === 'auto' ? null : id }), choices: () => [{ id: 'auto', name: t('auto'), note: t('autoNote') }, ...useNexus.getState().models.filter(m => !useNexus.getState().settings.router.blocked.includes(m.id)).map(m => ({ id: m.id, name: m.name }))] },
   { name: 'effort', group: 'nexus', what: ['Choose how hard Claude thinks', 'Choisir à quel point Claude réfléchit'], run: e => void save({ effort: e as Effort | 'auto' }), choices: () => (['auto', ...EFFORTS] as const).map(e => ({ id: e, name: t(`ef.${e}`), note: t(`efn.${e}`) })) },
   { name: 'split', group: 'nexus', what: ['Give unrelated tasks their own conversation', 'Donner sa propre discussion à chaque sujet différent'], run: x => void save({ split: x as Split }), choices: () => SPLITS.map(x => ({ id: x, name: t(`sp.${x}`), note: t(`spn.${x}`) })) },
   { name: 'web', group: 'nexus', what: ['Let Claude search the web, or not', 'Laisser Claude chercher sur le web, ou non'], choices: () => [{ id: 'on', name: t('webOn') }, { id: 'off', name: t('webOff') }], run: x => void save({ web: x === 'on' }) },
+  { name: 'access', group: 'nexus', what: ['Let Claude ask to use this PC, or not', 'Laisser Claude demander à utiliser ce PC, ou non'], choices: () => [{ id: 'on', name: t('webOn'), note: t('accessOn') }, { id: 'off', name: t('webOff'), note: t('accessOff') }], run: x => void save({ access: x === 'on' }) },
+  { name: 'link', group: 'nexus', what: ['Open Link: the office, the tasks and your team', 'Ouvrir Link : le bureau, les tâches et ton équipe'], run: () => useNexus.setState({ view: 'link' }) },
   { name: 'temporary', group: 'nexus', what: ['Start a conversation that is never kept', 'Commencer une discussion qui n’est jamais gardée'], run: () => void open(null, null, true) },
   { name: 'skills', group: 'nexus', what: ['Look for skills and connectors', 'Chercher des skills et des connecteurs'], run: () => useNexus.setState({ view: 'integrations' }) },
   { name: 'concise', group: 'nexus', what: ['Shorter answers that keep everything useful', 'Des réponses courtes qui gardent tout l’utile'], run: c => void save({ concise: c as Concise }), choices: () => CONCISE.map(c => ({ id: c, name: t(`cc.${c}`), note: t(`ccn.${c}`) })) },
@@ -66,17 +67,27 @@ export interface Slash { from: number; command: Command | null; items: { id: str
 const plain = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
 /** What the menu shows for the text before the caret, or null when no command is being typed. */
 export function slashAt(text: string, caret: number): Slash | null {
-  const before = text.slice(0, caret), arg = /^\/([\w-]+) ([^\n]*)$/.exec(before)
+  const before = text.slice(0, caret), arg = /(?:^|\s)\/([\w-]+) ((?:(?!\s\/)[^\n])*)$/.exec(before)
   if (arg) {
     const command = all().find(c => c.name === arg[1] && c.choices); if (!command) return null
-    const items = command.choices!().filter(c => plain(c.name).includes(plain(arg[2]!)) || c.id.startsWith(arg[2]!)).map(c => ({ id: c.id, name: c.name, note: c.note ?? '' })); return items.length ? { from: 0, command, items } : null
+    const items = command.choices!().filter(c => plain(c.name).includes(plain(arg[2]!)) || c.id.startsWith(arg[2]!)).map(c => ({ id: c.id, name: c.name, note: c.note ?? '' })); return items.length ? { from: before.length - arg[1]!.length - arg[2]!.length - 2, command, items } : null
   }
   const m = /(^|\s)\/([\w-]*)$/.exec(before); if (!m) return null
-  const from = before.length - m[2]!.length - 1, q = plain(m[2]!), start = !before.slice(0, from).trim(); if (!start && !q) return null
-  const items = all().filter(c => (start || c.anywhere) && (plain(c.name).includes(q) || (q.length > 2 && plain(say(c.what)).includes(q)))).sort((a, b) => Number(plain(b.name).startsWith(q)) - Number(plain(a.name).startsWith(q)))
+  const from = before.length - m[2]!.length - 1, q = plain(m[2]!), start = !before.slice(0, from).trim()
+  const items = all().filter(c => (start || !c.native && c.name !== 'rename') && // these two must be alone in a message
+     (plain(c.name).includes(q) || (q.length > 2 && plain(say(c.what)).includes(q)))).sort((a, b) => Number(plain(b.name).startsWith(q)) - Number(plain(a.name).startsWith(q)))
   return items.length ? { from, command: null, items: items.map(c => ({ id: c.name, name: `/${c.name}`, note: say(c.what), group: c.group })) } : null
 }
 export const commandNamed = (n: string) => all().find(c => c.name === n)
+/** Settings typed one after the other at the start of a message are applied, and what follows is the message. */
+export function runFirst(text: string): string {
+  for (let left = text.trimStart(); ; ) {
+    const m = /^\/([\w-]+)\s+/.exec(left), c = m && commandNamed(m[1]!), rest = m ? left.slice(m[0].length) : ''
+    const fits = (n: string) => plain(rest.slice(0, n.length)) === plain(n) && /^(\s|$)/.test(rest.slice(n.length)), x = c?.choices?.().flatMap(x => [x.name, x.id].filter(fits).map(n => ({ id: x.id, n }))).sort((a, b) => b.n.length - a.n.length)[0]
+    if (!x) return left
+    c!.run!(x.id); left = rest.slice(x.n.length).trimStart()
+  }
+}
 /** A whole message that is one of NEXUS's own commands: done here, never sent. */
 export function runTyped(text: string): boolean {
   const m = /^\/([\w-]+)(?:\s+([\s\S]*))?$/.exec(text.trim()), c = m && commandNamed(m[1]!); if (!m || !c?.run || c.tool) return false
