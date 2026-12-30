@@ -8,7 +8,7 @@ import type { Database } from './db.ts'
 interface Line { type?: string; sessionId?: string; uuid?: string; cwd?: string; entrypoint?: string; timestamp?: string; customTitle?: string; aiTitle?: string; isSidechain?: boolean; isMeta?: boolean; isCompactSummary?: boolean; message?: { content?: string | { type?: string; text?: string }[] } }
 export interface Transcript { id: string; title: string; at: number; cwd: string; entrypoint: string; messages: { role: 'user' | 'assistant'; text: string }[]; /** What 0.6.1 copied: used only to recognise its imports. */ raw: { count: number; first: string } }
 /** What NEXUS remembers of a file it has read, so that an unchanged one is never read again. */
-type Seen = Record<string, { size: number; at: number }>
+type Seen = Record<string, { size: number; at: number; /** It was brought in: if it is gone since, the person deleted it. */ kept?: boolean }>
 
 const said = (c: string | { type?: string; text?: string }[] | undefined) => typeof c === 'string' ? c.trim() : Array.isArray(c) ? c.filter(b => b?.type === 'text' && typeof b.text === 'string').map(b => b.text).join('\n').trim() : ''
 
@@ -55,9 +55,10 @@ export async function importClaudeHistory(db: Database, own: string, root = clau
       const skip = !first || t.entrypoint.startsWith('sdk') || (!!t.cwd && (under(t.cwd, own) || (under(t.cwd, tmpdir()) && !under(root, tmpdir()))))
       let c = db.imported(t.id)
       if (!c && (old.has(t.id) || old.has(key))) { c = db.likeImported(t.raw.first, t.raw.count); if (!c) { known[key] = { size: f.size, at: f.at }; continue } }
+      if (!c && known[key]?.kept) { known[key] = { size: f.size, at: f.at, kept: true }; continue }
       if (skip) { if (c) { db.deleteConversation(c.id); changed++ } }
       else if (!c || !c.touched) { db.keepImport(c?.id ?? null, { source: t.id, title: c?.renamed ? c.title : t.title || 'Claude Code', at: t.at || f.at, messages: t.messages }); changed++ }
-      known[key] = { size: f.size, at: f.at }
+      known[key] = { size: f.size, at: f.at, ...(skip ? {} : { kept: true }) }
     } catch (e) { console.error('history', key, e) } // the file is tried again next time
     db.saveSetting('claudeHistory', known)
   }

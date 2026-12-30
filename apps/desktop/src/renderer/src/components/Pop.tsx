@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { Mark } from './ui.tsx'
 
 /** A pane that opens from a button and folds back into it. It lives on the body, so no other pane can cut it. */
-export function Pop({ open, anchor, onClose, align = 'start', wide = 0, tall = 460, className = '', children }: { open: boolean; anchor: RefObject<HTMLElement | null>; onClose: () => void; align?: 'start' | 'end'; /** Smallest width, pixels. */ wide?: number; tall?: number; className?: string; children: ReactNode }) {
+export function Pop({ open, anchor, onClose, align = 'start', wide = 0, tall = 460, stays, className = '', children }: { open: boolean; anchor: RefObject<HTMLElement | null>; onClose: () => void; align?: 'start' | 'end'; /** Smallest width, pixels. */ wide?: number; tall?: number; /** Stays when the window loses focus: picking a colour on the screen does that. */ stays?: boolean; className?: string; children: ReactNode }) {
   const [here, setHere] = useState(open), [at, setAt] = useState<CSSProperties & { up?: boolean }>({}), ref = useRef<HTMLDivElement>(null)
   useEffect(() => { if (open) { setHere(true); return } const id = setTimeout(() => setHere(false), 150); return () => clearTimeout(id) }, [open])
   useLayoutEffect(() => {
@@ -19,7 +19,7 @@ export function Pop({ open, anchor, onClose, align = 'start', wide = 0, tall = 4
     if (!open) return
     const out = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node) && !anchor.current?.contains(e.target as Node)) onClose() }
     const slid = (e: Event) => { if (!ref.current?.contains(e.target as Node) && (e.target as Node).contains(anchor.current)) onClose() } // the page moved under it
-    addEventListener('pointerdown', out, true); addEventListener('scroll', slid, true); addEventListener('blur', onClose)
+    addEventListener('pointerdown', out, true); addEventListener('scroll', slid, true); if (!stays) addEventListener('blur', onClose)
     return () => { removeEventListener('pointerdown', out, true); removeEventListener('scroll', slid, true); removeEventListener('blur', onClose) }
   }, [open, onClose]) // eslint-disable-line
   if (!open && !here) return null

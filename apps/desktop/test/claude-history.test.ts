@@ -33,5 +33,17 @@ describe('Claude Code history', () => {
     write([line('user', raw)]); write([line('user', 'mine', { sessionId: 's2', entrypoint: 'sdk-cli' })], 's2'); write([line('user', 'deleted by hand', { sessionId: 's3' })], 's3')
     await run(); expect(db.conversations().map(c => [c.id, c.title])).toEqual([[kept, 'Make a logo']])
   })
+  it('never brings back what the person deleted, even when it goes on elsewhere', async () => {
+    write([line('user', 'one')]); await run(); db.deleteConversation(db.conversations()[0]!.id)
+    write([line('user', 'one'), line('assistant', 'two')]); await run(); expect(db.conversations()).toEqual([])
+  })
+  it('never brings back what was erased, but still takes what is new', async () => {
+    write([line('user', 'one')]); await run(); db.erase(); expect(db.setting('language')).toBeUndefined()
+    write([line('user', 'one'), line('assistant', 'two')]); write([line('user', 'new', { sessionId: 's2' })], 's2'); await run(); expect(db.conversations().map(c => c.title)).toEqual(['New'])
+  })
+  it('keeps an answer written again here', async () => {
+    write([line('user', 'one'), line('assistant', 'two')]); await run(); const id = db.conversations()[0]!.id; db.deleteMessage(db.messages(id)[1]!.id)
+    db.addMessage({ conversationId: id, role: 'assistant', text: 'mine', model: 'claude-code/haiku', status: 'done' }); write([line('user', 'one'), line('assistant', 'two'), line('user', 'three')]); await run(); expect(db.messages(id).at(-1)!.text).toBe('mine')
+  })
   it('does nothing without Claude Code', async () => { expect(await run()).toBe(0) })
 })

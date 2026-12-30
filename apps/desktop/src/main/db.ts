@@ -56,7 +56,11 @@ export class Database {
     this.run('update conversations set title = ?, project_id = ?, category_id = ?, pinned = ? where id = ?', p.title?.trim().slice(0, 120) || c.title, p.projectId === undefined ? c.projectId : p.projectId, p.categoryId === undefined ? c.categoryId : p.categoryId, Number(p.pinned ?? c.pinned), id); return toConversation(this.one('select * from conversations where id = ?', id)!)
   }
   /** The conversation copied from this Claude Code session, and what the person did to it since. */
-  imported(source: string) { const r = this.one('select * from conversations where source = ?', source); return r && { id: r.id as string, title: r.title as string, renamed: r.title !== r.source_title, touched: (this.one('select count(*) n from messages where conversation_id = ?', r.id) as Row).n !== r.source_count } }
+  imported(source: string) {
+    const r = this.one('select * from conversations where source = ?', source); if (!r) return undefined
+    const m = this.one('select count(*) n, count(model) here from messages where conversation_id = ?', r.id) as Row // only answers written here name a model
+    return { id: r.id as string, title: r.title as string, renamed: r.title !== r.source_title, touched: m.n !== r.source_count || m.here > 0 }
+  }
   /** A copy made by 0.6.1, which did not write down where it came from: same first message, same length. */
   likeImported(first: string, count: number) {
     const r = this.one("select c.* from conversations c where c.source is null and c.claude_session is null and (select count(*) from messages m where m.conversation_id = c.id) = ? and (select m.text from messages m where m.conversation_id = c.id and m.role = 'user' order by m.seq limit 1) = ?", count, first)
@@ -113,5 +117,10 @@ export class Database {
   clearRoutes() { this.run('delete from routes') }
 
   dump() { return { conversations: this.conversations().map(c => ({ ...c, messages: this.messages(c.id) })), categories: this.categories(), projects: this.projects(), routes: this.routes() } }
-  erase() { this.db.exec('delete from messages; delete from conversations; delete from projects; delete from categories; delete from routes; delete from settings; vacuum; pragma wal_checkpoint(truncate)') }
+  erase() {
+    // Which Claude Code conversations were already brought in stays known, or the next start would bring them all back.
+    const seen = this.setting('claudeHistory') as Record<string, object> | undefined
+    this.db.exec('delete from messages; delete from conversations; delete from projects; delete from categories; delete from routes; delete from settings; vacuum; pragma wal_checkpoint(truncate)')
+    if (seen) this.saveSetting('claudeHistory', Object.fromEntries(Object.entries(seen).map(([k, v]) => [k, { ...v, kept: true }])))
+  }
 }

@@ -14,10 +14,10 @@ export const concisePrompt = (c: Concise) => c === 'on' ? SHORT : c === 'max' ? 
 
 /** Characters of earlier conversation resent when an answer cannot continue a kept session. */
 export const HISTORY_LIMIT: Record<Concise, number> = { off: 160_000, on: 60_000, max: 30_000 }
-/** The end of a conversation, whole turns only, within a size. */
+/** The end of a conversation, whole turns only, within a size. The last exchange always stays. */
 export function recent<T extends { text: string }>(turns: T[], limit: number): T[] {
   let size = 0, from = turns.length
-  while (from > 0 && (size += turns[from - 1]!.text.length) <= limit) from--
+  while (from > 0 && ((size += turns[from - 1]!.text.length) <= limit || turns.length - from < 2)) from--
   return turns.slice(from)
 }
 

@@ -104,12 +104,12 @@ try {
   await step('commands, colour wheel, questions and search', async () => {
     await go('Workspace'); await p.getByRole('button', { name: 'New conversation' }).click(); await p.evaluate(async () => window.nexus.saveSettings({ promptOp: { ...(await window.nexus.settings()).promptOp, engine: 'claude' } })); await p.reload()
     await box().pressSequentially('a button /col'); await p.getByRole('option', { name: /^\/color/ }).waitFor(); await p.keyboard.press('Enter'); await p.getByLabel('Colour code').fill('#a34dff'); await p.getByRole('button', { name: 'Insert #A34DFF' }).click(); assert.equal(await box().inputValue(), 'a button #A34DFF ')
-    await p.getByRole('button', { name: 'Prompt OP' }).click(); await p.waitForFunction(() => /Better: a button #A34DFF/.test(document.querySelector('textarea').value))
+    await p.getByRole('button', { name: 'Prompt OP' }).click(); assert.equal(await box().evaluate(e => e.readOnly), true, 'nothing typed while it is rewritten may be lost'); await p.waitForFunction(() => /Better: a button #A34DFF/.test(document.querySelector('textarea').value)); await box().fill('/copy this file'); await p.keyboard.press('Enter'); await p.locator('.sent', { hasText: '/copy this file' }).waitFor(); await p.getByRole('button', { name: 'Stop', exact: true }).waitFor({ state: 'detached' }); await p.getByRole('button', { name: 'New conversation' }).click()
     await box().fill('/concise '); await p.getByRole('option', { name: /^Brief/ }).click(); assert.equal(await p.evaluate(async () => (await window.nexus.settings()).concise), 'on')
     await box().fill('ASK me'); await p.keyboard.press('Enter'); await p.getByRole('button', { name: 'Wild' }).click(); await shot('questions'); await p.getByRole('button', { name: 'Answer', exact: true }).click(); await p.getByText('→ Wild').waitFor()
     await p.getByRole('button', { name: 'Star map colours' }).first().waitFor(); await p.getByRole('button', { name: 'Stop', exact: true }).waitFor({ state: 'detached' })
     await box().fill('/context'); await p.keyboard.press('Enter'); await p.getByText('native /context').waitFor()
-    await p.keyboard.press('Control+k'); await p.keyboard.type('star map'); await p.getByRole('option', { name: /Star map colours/ }).waitFor(); await p.keyboard.press('Escape')
+    await p.keyboard.press('Control+k'); await p.keyboard.type('star map'); await p.getByRole('option', { name: /Star map colours/ }).waitFor(); await p.keyboard.press('Escape'); await p.getByRole('dialog').waitFor({ state: 'detached' }); assert.equal(await box().evaluate(e => e === document.activeElement), true, 'the search gives the keyboard back')
   })
   await step('the window cannot reach Node or the web', async () => {
     assert.deepEqual(await p.evaluate(() => [typeof require, typeof process]), ['undefined', 'undefined']); await assert.rejects(p.evaluate(() => fetch('https://example.com'))); await assert.rejects(p.evaluate(() => window.nexus.saveSettings({ claudePath: 'x' })))
@@ -117,7 +117,7 @@ try {
   })
   await step('remembers everything after a restart', async () => {
     await app.close(); const db = new DatabaseSync(join(dir, 'data', 'nexus.db')); db.exec(`update settings set value = '"0.2.1"' where key = 'seenVersion'`); db.close()
-    app = await launch(); p = await app.firstWindow(); watch(); await p.getByRole('dialog').getByText('What is new in 0.7.0').waitFor(); await p.waitForTimeout(400); await shot('news'); await p.getByRole('button', { name: 'Got it' }).click(); await p.reload(); await p.waitForTimeout(700); assert.equal(await p.getByRole('dialog').count(), 0); await p.getByText('What are we working on?').waitFor(); await p.getByRole('button', { name: /^Write a TypeScript/ }).waitFor()
+    app = await launch(); p = await app.firstWindow(); watch(); await p.getByRole('dialog').getByText('What is new in 0.7.1').waitFor(); await p.waitForTimeout(400); await shot('news'); await p.getByRole('button', { name: 'Got it' }).click(); await p.reload(); await p.waitForTimeout(700); assert.equal(await p.getByRole('dialog').count(), 0); await p.getByText('What are we working on?').waitFor(); await p.getByRole('button', { name: /^Write a TypeScript/ }).waitFor()
     assert.equal(await p.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(242, 242, 242)'); await go('Settings'); await p.getByRole('tab', { name: 'Studio' }).click(); await p.getByRole('button', { name: 'Nexus', exact: true }).click(); await p.getByRole('tab', { name: 'General' }).click(); await p.getByRole('radio', { name: 'Français' }).click(); await p.getByText('Réglages').first().waitFor()
   })
   await step('fits a small window', async () => {

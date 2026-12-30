@@ -56,7 +56,7 @@ export class Chat {
     const reply = this.db.addMessage({ conversationId: id, role: 'assistant', text: '', model: chosen.model.id, status: 'streaming' })
     const record = (m: Model, reasons: string[]) => this.db.addRoute({ conversationId: id, modelId: m.id, how: chosen.how, task: chosen.classification.task, complexity: chosen.classification.complexity, reasons })
     record(chosen.model, chosen.reasons); this.emit({ type: 'message', message: reply })
-    const head = new TitleFilter(), title = this.db.conversation(id).title; let saved = Date.now()
+    let head = new TitleFilter(); const title = this.db.conversation(id).title; let saved = Date.now()
     const onText = (raw: string, all = false) => {
       const text = all ? raw : head.push(raw); if (!text) return
       reply.text += text; this.emit({ type: 'delta', conversationId: id, messageId: reply.id, text })
@@ -69,7 +69,7 @@ export class Chat {
         const s = this.settings(), spare = chosen.how !== 'manual' && !reply.text && !control.signal.aborted
           ? allowed(await this.models(), s.router.blocked).find(m => m.id === s.router.fallback && m.id !== chosen.model.id && (m.vision || !asked.attachments.some(a => a.kind === 'image'))) : undefined
         if (!spare) throw e
-        reply.model = spare.id; record(spare, ['fallback']); this.emit({ type: 'message', message: { ...reply } })
+        head = new TitleFilter(); reply.model = spare.id; record(spare, ['fallback']); this.emit({ type: 'message', message: { ...reply } })
         await this.ask(id, asked, reply, spare, control.signal, onText)
       }
       onText(head.end(), true); reply.status = control.signal.aborted ? 'stopped' : 'done'
@@ -90,7 +90,9 @@ export class Chat {
     const provider = this.providers.find(p => p.id === model.provider)!, c = this.db.conversation(id), project = c.projectId ? this.db.project(c.projectId) : null
     const personality = s.personalities.find(p => p.id === s.personalityId) ?? DEFAULT_PERSONALITY
     const system = personalityPrompt(personality) + (s.person.name ? `\nThe person is called ${s.person.name}.` : '') + (project ? `\n\nCurrent project: ${project.name}\n${project.notes}` : '') + [concisePrompt(s.concise), asksPrompt(s.asks), TITLE_RULE].filter(Boolean).map(x => `\n\n${x}`).join('')
-    const past = this.db.messages(id).filter(m => m.seq < asked.seq && m.text), lately = (list: Message[]) => recent(list, HISTORY_LIMIT[s.concise]).map(turn), base = { model: model.ref, system, message: turn(asked), signal, onText: (t: string) => onText(t), ...(s.concise === 'max' && model.provider === 'claude-code' && !/haiku-4/.test(model.ref) ? { effort: 'low' as const } : {}) }
+    // Claude Code refuses a “/word” it does not know, and the question is lost. A space makes it plain words. Skills are called that way, so they stay.
+    const message = turn(asked); if (message.text.startsWith('/') && !NATIVE.test(message.text) && !s.claude.skills) message.text = ` ${message.text}`
+    const past = this.db.messages(id).filter(m => m.seq < asked.seq && m.text), lately = (list: Message[]) => recent(list, HISTORY_LIMIT[s.concise]).map(turn), base = { model: model.ref, system, message, signal, onText: (t: string) => onText(t), ...(s.concise === 'max' && model.provider === 'claude-code' && !/haiku-4/.test(model.ref) ? { effort: 'low' as const } : {}) }
     const onTrace = (trace: Trace) => { reply.trace = trace; this.db.saveMessage(reply); this.emit({ type: 'trace', conversationId: id, messageId: reply.id, trace }) }
     if (model.provider !== 'claude-code') onTrace({ program: 'Ollama', version: null, folder: null, tools: [], known: [], skills: [], connectors: [], files: [] })
     if (model.provider !== 'claude-code') return provider.chat({ ...base, history: lately(past) })
@@ -108,7 +110,7 @@ export class Chat {
   /** Prompt OP at its best: the lightest Claude rewrites, knowing what was said just before. */
   async optimizeWithClaude(text: string, mode: Mode, conversationId: string | null, projectId: string | null) {
     const s = this.settings(), source = String(text).trim().slice(0, 60_000), provider = this.providers.find(p => p.id === 'claude-code')!
-    const m = s.integrations['claude-code'] ? ['claude-code/haiku', 'claude-code/sonnet'].filter(i => !s.router.blocked.includes(i)).map(i => i.split('/')[1]!).map(n => ({ haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-6' })[n])[0] : undefined
+    const m = s.integrations['claude-code'] ? allowed(await provider.models(), s.router.blocked).sort((a, b) => a.cost - b.cost)[0]?.ref : undefined
     if (!m || !source) throw new Error('no-model')
     const past = conversationId ? this.db.messages(conversationId).filter(x => x.text && x.status !== 'error') : [], p = projectId ? this.db.project(projectId) : null
     let out = ''; const signal = AbortSignal.timeout(90_000), language = detectLanguage(source) === 'fr' ? 'fr' : 'en'

@@ -60,7 +60,7 @@ export function Composer({ busy }: { busy: boolean }) {
     else { write(rest, slash.from); if (c.tool === 'folder') document.querySelector<HTMLElement>('[data-folder]')?.click(); else if (c.tool === 'attach') file.current!.click(); else if (c.tool === 'palette') useNexus.setState({ palette: true }); else c.run?.('') }
   }
   const colour = (text: string) => { if (!wheel) return; const before = d.text.slice(0, wheel.from), after = d.text.slice(wheel.to), put = `${text}${/^\s/.test(after) ? '' : ' '}`; setWheel(null); write(before + put + after, before.length + put.length) }
-  const go = () => { if (runTyped(d.text)) return; void send() }
+  const go = () => { if (working) return; if (runTyped(d.text)) return; void send() }
   const key = (e: KeyboardEvent) => {
     if (e.nativeEvent.isComposing) return
     if (slash) {
@@ -95,16 +95,16 @@ export function Composer({ busy }: { busy: boolean }) {
       {report.ambiguities.length > 0 && <ul className="mt-1 flex flex-wrap gap-x-4 text-muted">{report.ambiguities.map((a, i) => <li key={i}>{t(`a.${a.id}` as Key)}{a.excerpt && <span className="text-glow"> {a.excerpt}</span>}</li>)}</ul>}
       {showOriginal && <p className="mt-2 max-h-40 overflow-y-auto border-t border-line pt-2 whitespace-pre-wrap text-muted select-text">{d.original}</p>}
     </div>}
-    <div className="relative">{slash && !wheel && <SlashMenu slash={slash} on={on} setOn={setAt} pick={pick} />}<span ref={spot} aria-hidden className="absolute top-0 left-6" /><Pop open={!!wheel} tall={560} anchor={spot} onClose={closeWheel} className="wheel-pop">{wheel && <ColorWheel onPick={colour} />}</Pop>
+    <div className="relative">{slash && !wheel && <SlashMenu slash={slash} on={on} setOn={setAt} pick={pick} />}<span ref={spot} aria-hidden className="absolute top-0 left-6" /><Pop open={!!wheel} stays tall={560} anchor={spot} onClose={closeWheel} className="wheel-pop">{wheel && <ColorWheel onPick={colour} />}</Pop>
     <div data-perch="1" className={`composer ${working ? 'working' : ''} rounded-card border border-line bg-surface transition-[border-color,box-shadow] duration-300 focus-within:border-accent/60`}>
       {d.attachments.length > 0 && <ul className="flex flex-wrap gap-2 px-3 pt-3">{d.attachments.map((a, i) => <li key={i} className="flex items-center gap-2 rounded-ctl border border-line py-1 pr-1 pl-2 text-[0.9rem]">{a.kind === 'image' ? <img alt="" src={`data:${a.mime};base64,${a.data}`} className="size-7 rounded object-cover" /> : <FileText size={15} className="text-muted" />}<span className="max-w-44 truncate">{a.name}</span><Icon label={`${t('detach')} ${a.name}`} className="size-6!" onClick={() => setDraft({ attachments: d.attachments.filter((_, j) => j !== i) })}><X size={13} /></Icon></li>)}</ul>}
       <div className="flex items-end gap-2 p-2">
         <Icon label={t('attach')} className="size-9!" onClick={() => file.current!.click()}><Paperclip size={18} /></Icon><input ref={file} type="file" multiple hidden onChange={e => { void addFiles([...e.target.files!], d.attachments); e.target.value = '' }} />
-        <textarea ref={box} rows={1} aria-label={t('write')} placeholder={t('write')} value={d.text} aria-autocomplete="list" aria-controls={slash ? 'slash' : undefined} onChange={e => { setDraft({ text: e.target.value }); setCaret(e.target.selectionStart); setHidden(null) }} onSelect={e => setCaret(e.currentTarget.selectionStart)}
+        <textarea ref={box} rows={1} aria-label={t('write')} placeholder={t('write')} value={d.text} readOnly={working} aria-autocomplete="list" aria-controls={slash ? 'slash' : undefined} aria-activedescendant={slash ? `slash-${on}` : undefined} onChange={e => { setDraft({ text: e.target.value }); setCaret(e.target.selectionStart); setHidden(null) }} onSelect={e => setCaret(e.currentTarget.selectionStart)}
           onPaste={e => { if (e.clipboardData.files.length) { e.preventDefault(); void addFiles([...e.clipboardData.files], d.attachments) } }}
           onKeyDown={key} className="max-h-[40vh] min-h-9 flex-1 resize-none bg-transparent py-1.5 leading-6 select-text" />
         {busy ? <button type="button" aria-label={t('stop')} title={t('stop')} onClick={() => api.stop(active!)} className="pop-in grid size-9 shrink-0 place-items-center rounded-full border border-accent text-accent"><Square size={13} fill="currentColor" /></button>
-          : <button type="button" aria-label={t('send')} title={t('send')} disabled={!full} onClick={go} className="send grid size-9 shrink-0 place-items-center rounded-full bg-accent text-on-accent transition-colors enabled:hover:bg-glow"><ArrowUp size={18} strokeWidth={2.4} /></button>}
+          : <button type="button" aria-label={t('send')} title={t('send')} disabled={!full || working} onClick={go} className="send grid size-9 shrink-0 place-items-center rounded-full bg-accent text-on-accent transition-colors enabled:hover:bg-glow"><ArrowUp size={18} strokeWidth={2.4} /></button>}
       </div>
       {found.length > 0 && <div className="flex flex-wrap gap-2 border-t border-line px-3 py-2">{found.map(x => <span key={x} className="flex items-center gap-1.5 font-mono text-[0.82rem] text-muted"><span className="size-3.5 rounded-full border border-line" style={{ background: x }} />{x}</span>)}</div>}
     </div></div>

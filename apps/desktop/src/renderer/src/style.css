@@ -174,4 +174,4 @@ input[type='range']:hover::-webkit-slider-thumb { transform: scale(1.12) } input
 .slash { border: 1px solid var(--line); border-radius: calc(var(--radius) * 1.1); background: color-mix(in srgb, var(--panel) 94%, transparent); backdrop-filter: blur(24px) saturate(150%); box-shadow: 0 24px 60px -18px rgb(0 0 0 / 0.75); transform-origin: 20% 100%; animation: unfold 0.22s cubic-bezier(0.2, 1.25, 0.35, 1); }
 .wheel { box-shadow: 0 0 44px -10px var(--now); transition: box-shadow 0.25s; animation: spin-open 0.55s cubic-bezier(0.2, 1.1, 0.3, 1); }
 @keyframes spin-open { from { opacity: 0; transform: rotate(-140deg) scale(0.4); } }
-.palette { animation: unfold 0.22s cubic-bezier(0.2, 1.2, 0.35, 1); } .veil { animation: secret-in 0.16s ease-out; -webkit-app-region: no-drag; }
+.palette[open] { margin-top: 14vh; overflow: hidden; animation: unfold 0.22s cubic-bezier(0.2, 1.2, 0.35, 1); }

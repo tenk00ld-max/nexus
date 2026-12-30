@@ -44,5 +44,6 @@ describe('rewriting', () => {
     const r = optimize('jsp pk ça marche pas, garde `pk` et "jsp"', { mode: 'short', engine: 'rules' }).text
     expect(r).toBe('Je ne sais pas pourquoi ça marche pas, garde `pk` et "jsp"')
   })
+  it('keeps the last exchange even when it is huge', () => { expect(recent([{ text: 'old' }, { text: 'question' }, { text: 'x'.repeat(99) }], 10).map(t => t.text.length)).toEqual([8, 99]) })
   it('keeps the end of a long conversation', () => { expect(recent([{ text: 'aaaa' }, { text: 'bb' }, { text: 'cc' }], 5).map(t => t.text)).toEqual(['bb', 'cc']) })
 })

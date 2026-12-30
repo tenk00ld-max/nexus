@@ -1,4 +1,4 @@
-import { ASKS, CONCISE, MODES, type Asks, type Concise, type Mode } from '@nexus/core'
+import { ASKS, CONCISE, MODES, parseAsk, type Asks, type Concise, type Mode } from '@nexus/core'
 import { translate, type Key } from './i18n.ts'
 import { api, attempt, open, save, setDraft, useNexus } from './store.ts'
 
@@ -36,7 +36,7 @@ export const COMMANDS: Command[] = [
   { name: 'clear', group: 'nexus', what: ['Same as /new: Claude starts from nothing', 'Comme /new : Claude repart de zéro'], run: () => void open(null) },
   { name: 'rename', group: 'nexus', what: ['Rename this conversation: /rename new name', 'Renommer la discussion : /rename nouveau nom'], fill: ['/rename ', '/rename '], run: async n => { const c = chat(); if (!c || !n) return; const r = await attempt(api.editConversation(c.id, { title: n })); if (r) useNexus.setState(s => ({ conversations: s.conversations.map(x => x.id === r.id ? r : x) })) } },
   { name: 'export', group: 'nexus', what: ['Save this conversation as a Markdown file', 'Enregistrer la discussion en fichier Markdown'], run: () => { const s = useNexus.getState(), c = chat(); if (c) void attempt(api.saveText(`${c.title.replace(/[\\/:*?"<>|]/g, ' ').trim()}.md`, `# ${c.title}\n\n${s.messages.map(m => `**${m.role === 'user' ? s.settings.person.name || t('guest') : 'Claude'}**\n\n${m.text}`).join('\n\n---\n\n')}\n`)) } },
-  { name: 'copy', group: 'nexus', what: ['Copy the last answer', 'Copier la dernière réponse'], run: () => { const m = useNexus.getState().messages.findLast(m => m.role === 'assistant'); if (m) void navigator.clipboard.writeText(m.text) } },
+  { name: 'copy', group: 'nexus', what: ['Copy the last answer', 'Copier la dernière réponse'], run: () => { const m = useNexus.getState().messages.findLast(m => m.role === 'assistant'); if (m) void navigator.clipboard.writeText(parseAsk(m.text).text || m.text) } },
   { name: 'compact', group: 'claude', native: true, what: ['Sum up the conversation so it costs less to go on', 'Résumer la discussion pour que la suite coûte moins'] },
   { name: 'context', group: 'claude', native: true, what: ['See what fills Claude’s memory', 'Voir ce qui remplit la mémoire de Claude'] },
   { name: 'usage', group: 'claude', native: true, what: ['See how much of your plan is used', 'Voir ce que tu as utilisé de ton forfait'] },
@@ -75,7 +75,8 @@ export const commandNamed = (n: string) => all().find(c => c.name === n)
 /** A whole message that is one of NEXUS's own commands: done here, never sent. */
 export function runTyped(text: string): boolean {
   const m = /^\/([\w-]+)(?:\s+([\s\S]*))?$/.exec(text.trim()), c = m && commandNamed(m[1]!); if (!m || !c?.run || c.tool) return false
-  const arg = (m[2] ?? '').trim(); if ((c.choices || c.name === 'rename') && !arg) return true
+  const arg = (m[2] ?? '').trim(); if (arg && !c.choices && c.name !== 'rename') return false // “/copy this file to…” is a message
+  if ((c.choices || c.name === 'rename') && !arg) return true
   const pick = c.choices?.().find(x => x.id === arg || plain(x.name) === plain(arg)); if (c.choices && !pick) return true
   setDraft({ text: '', original: null }); c.run(pick?.id ?? arg); return true
 }

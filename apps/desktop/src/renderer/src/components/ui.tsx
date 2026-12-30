@@ -18,9 +18,9 @@ export function Sure({ label, children, onYes }: { label: string; children: Reac
   return ask ? <button type="button" autoFocus onClick={e => { e.stopPropagation(); onYes() }} className="rounded-ctl bg-accent px-2.5 py-1 text-[0.86rem] font-semibold whitespace-nowrap text-on-accent">{t('sure')}</button>
     : <Icon label={label} onClick={e => { e.stopPropagation(); setAsk(true) }}>{children}</Icon>
 }
-export const Switch = ({ on, onChange, label, hint }: { on: boolean; onChange: (v: boolean) => void; label: string; hint?: string }) =>
+export const Switch = ({ on, onChange, label, hint, name }: { on: boolean; onChange: (v: boolean) => void; label: string; hint?: string; /** Read aloud where no label is shown. */ name?: string }) =>
   <label className="flex cursor-pointer items-center justify-between gap-6 py-2"><span>{label}{hint && <span className="block max-w-[60ch] text-[0.9rem] text-muted">{hint}</span>}</span>
-    <input type="checkbox" role="switch" checked={on} onChange={e => onChange(e.target.checked)} className="peer sr-only" />
+    <input type="checkbox" role="switch" aria-label={name} checked={on} onChange={e => onChange(e.target.checked)} className="peer sr-only" />
     <span aria-hidden className="relative h-6 w-11 shrink-0 rounded-full bg-text/15 transition-colors peer-checked:bg-accent peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-glow after:absolute after:top-1 after:left-1 after:size-4 after:rounded-full after:bg-white knob peer-checked:after:translate-x-5" /></label>
 export function Choice<T extends string>({ value, options, onChange, label }: { value: T; options: readonly { id: T; name: string }[]; onChange: (v: T) => void; label: string }) {
   const ref = useRef<HTMLDivElement>(null), [at, setAt] = useState<{ left: number; top: number; width: number; height: number } | null>(null)

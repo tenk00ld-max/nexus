@@ -2,6 +2,13 @@ import type { News } from './api.ts'
 
 /** Newest first. Written for people, shown once after an update. Add an entry with every version. */
 export const CHANGES: News[] = [
+  { version: '0.7.1', items: [
+    ['A Claude Code conversation you deleted stays deleted, even after “Erase everything”.', 'Une discussion de Claude Code que tu as supprimée ne revient plus, même après « Tout effacer ».'],
+    ['A message that starts with /, like “/copy this file…”, now reaches Claude.', 'Un message qui commence par /, comme « /copy ce fichier… », arrive maintenant à Claude.'],
+    ['The message box waits while Prompt OP rewrites, so nothing you type is lost.', 'La boîte de message attend pendant que Prompt OP réécrit : rien de ce que tu tapes ne se perd.'],
+    ['In a long conversation, the last exchange is never forgotten.', 'Dans une longue discussion, le dernier échange n’est jamais oublié.'],
+    ['After a Ctrl+K search, you can type again straight away.', 'Après une recherche Ctrl+K, tu peux retaper tout de suite.']
+  ] },
   { version: '0.7.0', items: [
     ['Type / to call a command: change model, compact a conversation, review code… /color opens a colour wheel and puts the code in your message.', 'Tape / pour appeler une commande : changer de modèle, compacter une discussion, relire du code… /color ouvre une roue des couleurs et met le code dans ton message.'],
     ['Prompt OP is now written by Claude Haiku, which knows what you were talking about and loses none of your requests. It costs very little; the old engine is still in Settings.', 'Prompt OP est maintenant écrit par Claude Haiku, qui sait de quoi vous parliez et ne perd aucune demande. Ça coûte très peu ; l’ancien moteur reste dans Réglages.'],

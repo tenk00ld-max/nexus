@@ -59,6 +59,10 @@ describe('Claude Code', () => {
     expect(b.args[b.args.indexOf('--resume') + 1]).toBe(sid); expect(b.text).toContain('two'); expect(b.text).toContain('café'); expect(b.text).not.toContain('one'); expect(c.text).toBe('four')
     expect(asked[0].messages.map((m: any) => m.content).join()).toContain('one')
   })
+  it('sends a message that only looks like a command as words', async () => {
+    await send('/copy this file', { model: opus }); await send('/context', { model: opus }); s.claude = { ...s.claude, skills: true }; await send('/my-skill go', { model: opus })
+    expect(calls().map(c => c.text)).toEqual([' /copy this file', '/context', '/my-skill go'])
+  })
   it('sends the whole history again when the session is gone', async () => {
     const { id } = await send('first', { model: opus }); process.env.FAKE_LOST = '1'
     expect((await send('second', { id, model: opus })).reply.status).toBe('done'); expect(calls().at(-1).text).toContain('first')
