@@ -1,4 +1,4 @@
-import type { Asks, Concise, Effort, Engine, Mode, Model, Personality, Priority, ProviderId, Route, Split, Theme } from '@nexus/core'
+import type { Month, Progress, Wears, Asks, Concise, Effort, Engine, Mode, Model, Personality, Priority, ProviderId, Route, Split, Theme } from '@nexus/core'
 
 export interface Attachment { name: string; kind: 'text' | 'image' | 'pdf'; mime: string; /** Text, or base64 for a picture or a PDF. */ data: string }
 export interface Message {
@@ -35,6 +35,9 @@ export interface Conversation { id: string; title: string; projectId: string | n
 export interface Project { id: string; name: string; notes: string; folder: string | null; /** Lets Claude Code read the folder. */ canRead: boolean; /** Lets it also create and change files there, nowhere else. */ canWrite: boolean; createdAt: number }
 export interface RouteRecord { id: number; at: number; conversationId: string; modelId: string; how: Route['how']; task: string; complexity: number; reasons: string[] }
 
+export const QUICK = ['Control+Alt+N', 'Control+Shift+Space', 'Alt+Shift+N', 'F9', ''] as const
+/** A month, with the names of the projects and conversations that still exist. */
+export type MonthReport = Month & { names: Record<string, string> }
 export interface Settings {
   language: 'fr' | 'en'
   theme: Theme
@@ -48,7 +51,9 @@ export interface Settings {
   integrations: Record<ProviderId, boolean>
   ollamaUrl: string
   claudePath: string | null
-  buddy: { enabled: boolean; /** Minecraft account the skin came from. */ player: string; /** PNG as a data URL, null for the NEXUS suit. */ skin: string | null; height: number; sleepAfter: number; /** Says a line now and then. */ talks: boolean }
+  buddy: { enabled: boolean; /** Minecraft account the skin came from. */ player: string; /** PNG as a data URL, null for the NEXUS suit. */ skin: string | null; height: number; sleepAfter: number; /** Says a line now and then. */ talks: boolean; /** Goes out on the desktop when NEXUS is not in front. */ desktop: boolean; /** Comes to say that a task is done, or that Claude needs a yes. */ tells: boolean; wears: Wears }
+  /** Keys that open the quick bar from anywhere. Empty: none. */
+  quick: (typeof QUICK)[number]
   checkUpdates: boolean
   /** Shorter answers that keep everything useful. */
   concise: Concise
@@ -94,8 +99,14 @@ export type ChatEvent =
   /** The list changed as a whole: earlier Claude Code conversations were brought in. */
   | { type: 'conversations' }
   | { type: 'update'; update: UpdateState }
+  /** Experience was earned. `gained`: items of the levels just reached, already put on where there was room. */
+  | { type: 'progress'; progress: Progress; gained: string[]; settings: Settings | null }
+  /** The buddy left for the desktop, or came back. */
+  | { type: 'away'; away: boolean }
+  /** Asked for from another NEXUS window. */
+  | { type: 'show'; conversationId: string | null }
 
-export interface SendRequest { conversationId: string | null; projectId: string | null; text: string; attachments: Attachment[]; model: string | null; temporary?: boolean }
+export interface SendRequest { conversationId: string | null; projectId: string | null; text: string; attachments: Attachment[]; model: string | null; temporary?: boolean; /** Some of it was dictated. */ spoken?: boolean }
 
 export interface NexusApi {
   settings(): Settings
@@ -167,11 +178,24 @@ export interface NexusApi {
   news(): News[]
   newsSeen(): void
   fetchSkin(player: string): Promise<string>
+  progress(): Progress
+  /** `2026-12`. */
+  month(month: string): MonthReport
+  /** Months with something in them, newest first. */
+  months(): string[]
+  /** The month that just ended, until it was shown once. */
+  monthDue(): string | null
+  monthSeen(month: string): void
+  savePicture(name: string, png: string): Promise<boolean>
+  /** Speech to text, on this PC. 16,000 samples a second. */
+  transcribe(sound: Float32Array): Promise<string>
+  /** False when another program already uses these keys. */
+  quickWorks(): boolean
   updateState(): UpdateState
   checkForUpdate(): Promise<void>
   installUpdate(): Promise<void>
   about(): { version: string; dataFolder: string }
 }
-export const METHODS: (keyof NexusApi)[] = ['settings', 'saveSettings', 'pickClaude', 'connectClaude', 'forgetClaude', 'status', 'models', 'conversations', 'categories', 'saveCategory', 'deleteCategory', 'pickWorkFolder', 'searchConversations', 'messages', 'editConversation', 'deleteConversation', 'send', 'retry', 'stop', 'asks', 'answerAsk', 'linkAddress', 'editMessage', 'fork', 'splitOff', 'findPlugins', 'installedPlugins', 'changePlugin', 'addOfficialPlugins', 'findConnectors', 'connectors', 'addConnector', 'removeConnector', 'signInConnector', 'previewPage', 'previewRoute', 'routes', 'clearRoutes', 'optimizeLocally', 'optimizeWithClaude', 'openCrystal', 'projects', 'saveProject', 'pickProjectFolder', 'forgetProjectFolder', 'deleteProject', 'exportTheme', 'importTheme', 'exportData', 'eraseData', 'fileData', 'openFile', 'showFile', 'openPage', 'saveText', 'news', 'newsSeen', 'fetchSkin', 'updateState', 'checkForUpdate', 'installUpdate', 'about']
+export const METHODS: (keyof NexusApi)[] = ['settings', 'saveSettings', 'pickClaude', 'connectClaude', 'forgetClaude', 'status', 'models', 'conversations', 'categories', 'saveCategory', 'deleteCategory', 'pickWorkFolder', 'searchConversations', 'messages', 'editConversation', 'deleteConversation', 'send', 'retry', 'stop', 'asks', 'answerAsk', 'linkAddress', 'editMessage', 'fork', 'splitOff', 'findPlugins', 'installedPlugins', 'changePlugin', 'addOfficialPlugins', 'findConnectors', 'connectors', 'addConnector', 'removeConnector', 'signInConnector', 'previewPage', 'previewRoute', 'routes', 'clearRoutes', 'optimizeLocally', 'optimizeWithClaude', 'openCrystal', 'projects', 'saveProject', 'pickProjectFolder', 'forgetProjectFolder', 'deleteProject', 'exportTheme', 'importTheme', 'exportData', 'eraseData', 'fileData', 'openFile', 'showFile', 'openPage', 'saveText', 'news', 'newsSeen', 'fetchSkin', 'progress', 'month', 'months', 'monthDue', 'monthSeen', 'savePicture', 'transcribe', 'quickWorks', 'updateState', 'checkForUpdate', 'installUpdate', 'about']
 /** The same methods seen from the window: every call is asynchronous. */
 export type RemoteApi = { [K in keyof NexusApi]: (...a: Parameters<NexusApi[K]>) => Promise<Awaited<ReturnType<NexusApi[K]>>> } & { onEvent(f: (e: ChatEvent) => void): () => void }

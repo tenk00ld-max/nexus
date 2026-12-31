@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session, shell, type OpenDialogOptions } from 'electron'
+import { app, BrowserWindow, dialog, nativeImage, ipcMain, Menu, protocol, session, shell, type OpenDialogOptions } from 'electron'
 import updater from 'electron-updater'
-import { parseTheme } from '@nexus/core'
+import { dress, gains, item, monthOf, parseTheme, progress } from '@nexus/core'
 import { METHODS, type ChatEvent, type NexusApi, type Settings } from '../shared/api.ts'
 import { changesSince } from '../shared/changes.ts'
 import { LINK } from '../shared/link.ts'
@@ -20,7 +20,9 @@ import { ollama } from './ollama.ts'
 import { connectorAddress, Plugins } from './plugins.ts'
 import { checkPatch, defaults, revive } from './settings.ts'
 import { fetchSkin } from './skins.ts'
+import { Small } from './small.ts'
 import { Tools } from './tools.ts'
+import { Voice, VOICE_SCHEME } from './voice.ts'
 import { Updates } from './updates.ts'
 
 /** "owner/name", written in by the build. Empty when the app was built without one. */
@@ -29,15 +31,16 @@ declare const __REPOSITORY__: string
 const CRYSTAL = 'http://127.0.0.1:8765/index.html'
 
 // Pages Claude makes are shown in a frame with an address of its own: no access to NEXUS, to files or to the internet.
-protocol.registerSchemesAsPrivileged([{ scheme: 'nexus-page', privileges: { standard: true, secure: true } }])
+protocol.registerSchemesAsPrivileged([{ scheme: 'nexus-page', privileges: { standard: true, secure: true } }, VOICE_SCHEME])
 /** Tests point it at a stand-in. An installed NEXUS only knows the real one. */
 const link = (!app.isPackaged && process.env.NEXUS_LINK) || LINK
 const PAGE_RULES = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'"
 const previews = new Map<string, string>()
 
 let win: BrowserWindow | null = null
-const page = join(import.meta.dirname, '../renderer/index.html'), devUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
-const ours = (url: string) => devUrl ? url.startsWith(devUrl) : url.split(/[?#]/)[0] === pathToFileURL(page).href
+const page = join(import.meta.dirname, '../renderer/index.html'), testing = !app.isPackaged && !!process.env.NEXUS_STAY, devUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
+const pageAt = (name: string) => join(import.meta.dirname, '../renderer', name)
+const ours = (url: string, name = 'index.html') => devUrl ? url.startsWith(devUrl) : url.split(/[?#]/)[0] === pathToFileURL(pageAt(name)).href
 
 function start() {
   const folder = app.getPath('userData'), emptyFolder = join(folder, 'chat'); mkdirSync(emptyFolder, { recursive: true })
@@ -48,7 +51,14 @@ function start() {
   const read = (): Settings => { const s = defaults(app.getLocale().startsWith('fr') ? 'fr' : 'en') as any; for (const k of Object.keys(s)) { const v = db.setting(k); if (v !== undefined) s[k] = v } return revive(s) }
   let settings = read()
   const save = (patch: Partial<Settings>) => { for (const [k, v] of Object.entries(patch)) db.saveSetting(k, v); return settings = { ...settings, ...patch } }
-  const emit = (e: ChatEvent) => { win?.webContents.send('nexus:event', e); if (e.type === 'asks' && e.asks.length && !win?.isFocused()) win?.flashFrame(true) }
+  const emit = (e: ChatEvent) => { win?.webContents.send('nexus:event', e); small?.hear(e); if (e.type === 'message' && e.message.role === 'assistant' && e.message.status === 'done') grow(); if (e.type === 'asks' && e.asks.length && !win?.isFocused()) win?.flashFrame(true) }
+  let small: Small | undefined
+  /** Levels follow from what was done. New items are put on where there is room. */
+  const grow = () => {
+    const now = progress(db.xp()), was = db.setting('level') as number | undefined, gained = gains(was ?? now.level, now.level); if (was !== now.level) db.saveSetting('level', now.level)
+    const wears = dress(settings.buddy.wears, gained), changed = gained.length > 0; if (changed) save({ buddy: { ...settings.buddy, wears } })
+    win?.webContents.send('nexus:event', { type: 'progress', progress: now, gained: gained.map(i => i.id), settings: changed ? settings : null } satisfies ChatEvent); if (changed) small?.tell()
+  }
   const updates = new Updates(updater.autoUpdater, app.isPackaged ? __REPOSITORY__ : '', update => emit({ type: 'update', update }), () => chat.busy)
   const bar = () => { const c = settings.theme.colors; return { color: '#00000000', symbolColor: c.text, height: 44 } }
   const providers = [claudeCode({ path: () => settings.claudePath, emptyFolder, look: prepareLook(emptyFolder) }), ollama(() => settings.ollamaUrl)]
@@ -60,13 +70,17 @@ function start() {
   if (!db.setting('glass')) { db.saveSetting('glass', true); const t = settings.theme; if (db.setting('theme') !== undefined && t.panels === 'solid') { const clear = (x: typeof t) => x.panels === 'solid' ? { ...x, panels: 'glass' as const, transparency: Math.max(30, x.transparency) } : x; save({ theme: clear(t), themes: settings.themes.map(clear) }) } }
   // 0.7.0 lets Claude rewrite prompts: whoever still had the first engine moves to it once.
   if (!db.setting('opClaude')) { db.saveSetting('opClaude', true); if (settings.promptOp.engine === 'templates') save({ promptOp: { ...settings.promptOp, engine: 'claude' } }) }
+  // 1.0.0 gives the buddy levels: what was already done counts, and it arrives dressed.
+  if (db.setting('level') === undefined) { const { level } = progress(db.xp()); db.saveSetting('level', level); if (level > 1) save({ buddy: { ...settings.buddy, wears: dress({}, gains(0, level)) } }) }
+  const months = () => [...new Set(db.deeds().map(d => monthOf(d.at)))].sort().reverse(), voice = new Voice(join(import.meta.dirname, '../preload/voice.cjs'), join(import.meta.dirname, '../renderer'), app.isPackaged ? join(process.resourcesPath, 'voice') : join(import.meta.dirname, '../../voice'))
+  const tellAway = () => win?.webContents.send('nexus:event', { type: 'away', away: !!small?.out } satisfies ChatEvent)
   const made = (id: string, i: number) => { const f = db.message(String(id)).trace?.files[i]; if (!f || !existsSync(f)) throw new Error('file-gone'); return f }
   const MIME: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.mp4': 'video/mp4', '.webm': 'video/webm' }
   const sure = async (message: string, yes: string, detail = '') => (await dialog.showMessageBox(win!, { type: 'warning', message, detail, noLink: true, buttons: [fr() ? 'Annuler' : 'Cancel', yes], defaultId: 0, cancelId: 0 })).response === 1
 
   const api: NexusApi = {
     settings: () => settings,
-    saveSettings: p => { const s = save(checkPatch(p)); if (p.theme) win?.setTitleBarOverlay?.(bar()); return s },
+    saveSettings: p => { const ok = checkPatch(p), { level } = progress(db.xp()); if (ok.buddy && Object.values(ok.buddy.wears).some(id => id && item(id)!.level > level)) throw new Error('locked'); const s = save(ok); if (p.theme) win?.setTitleBarOverlay?.(bar()); if (p.buddy || p.theme || p.language || p.person) { small?.tell(); tellAway() } if (p.quick !== undefined) small?.bind(); return s },
     async pickClaude() { const f = await open({ properties: ['openFile'], filters: process.platform === 'win32' ? [{ name: 'Claude Code', extensions: ['exe', 'cmd'] }] : [] }); return f ? save({ claudePath: f }) : settings },
     async connectClaude() { connectClaude(settings.claudePath) },
     forgetClaude: () => save({ claudePath: null }),
@@ -114,7 +128,7 @@ function start() {
     exportTheme: t => write(`${parseTheme(t).name}.nexus-theme.json`, parseTheme(t)),
     async importTheme() { const f = await open({ properties: ['openFile'], filters: [{ name: 'NEXUS', extensions: ['json'] }] }); return f ? parseTheme(JSON.parse(readFileSync(f, 'utf8'))) : null },
     exportData: () => write('nexus-data.json', { app: 'NEXUS', version: app.getVersion(), ...db.dump(), settings }),
-    async eraseData() { if (!await sure(fr() ? 'Effacer toutes les conversations, tous les projets et tous les réglages de ce PC, et se déconnecter de Link ? C’est définitif.' : 'Erase every conversation, project and setting on this PC, and sign out of Link? This cannot be undone.', fr() ? 'Tout effacer' : 'Erase everything')) return false; chat.stopAll(); db.erase(); await forgetLink(); await browser.forget(); from = version; db.saveSetting('seenVersion', version); db.saveSetting('glass', true); db.saveSetting('opClaude', true); settings = read(); return true },
+    async eraseData() { if (!await sure(fr() ? 'Effacer toutes les conversations, tous les projets et tous les réglages de ce PC, et se déconnecter de Link ? C’est définitif.' : 'Erase every conversation, project and setting on this PC, and sign out of Link? This cannot be undone.', fr() ? 'Tout effacer' : 'Erase everything')) return false; chat.stopAll(); db.erase(); small?.forgetTalk(); await forgetLink(); await browser.forget(); from = version; db.saveSetting('seenVersion', version); db.saveSetting('glass', true); db.saveSetting('opClaude', true); db.saveSetting('level', 1); settings = read(); small?.bind(); return true },
     async fileData(id, i) { const f = made(id, i), mime = MIME[extname(f).toLowerCase()]; return mime && statSync(f).size < 40e6 ? `data:${mime};base64,${readFileSync(f).toString('base64')}` : null },
     // Pages, pictures and videos open in their usual program. Anything that could run is only shown in its folder.
     async openFile(id, i) { const f = made(id, i); if (['site', 'image', 'video'].includes(kindOf(f)) || /\.(txt|md|pdf|csv)$/i.test(f)) { const e = await shell.openPath(f); if (e) throw new Error(e) } else shell.showItemInFolder(f) },
@@ -122,17 +136,22 @@ function start() {
     async openPage(html) { const f = join(emptyFolder, 'preview.html'); writeFileSync(f, String(html).slice(0, 5e6)); const e = await shell.openPath(f); if (e) throw new Error(e) },
     async saveText(name, text) { const { filePath } = await dialog.showSaveDialog(win!, { defaultPath: basename(String(name)) }); if (!filePath) return false; writeFileSync(filePath, String(text)); return true },
     news: () => changesSince(from, version), newsSeen: () => { from = version; db.saveSetting('seenVersion', version) },
-    fetchSkin: p => fetchSkin(String(p)), updateState: () => updates.state, checkForUpdate: () => updates.check(), installUpdate: () => updates.install(),
+    fetchSkin: p => fetchSkin(String(p)), progress: () => progress(db.xp()), month: m => { if (!/^\d{4}-\d{2}$/.test(String(m))) throw new Error('refused'); return db.month(m) }, months,
+    // Shown by itself once, when a new month begins and the last one had something in it.
+    monthDue: () => { const now = new Date(), last = monthOf(+new Date(now.getFullYear(), now.getMonth(), 0)); return db.setting('monthSeen') === last || db.month(last).sent < 5 ? null : last }, monthSeen: m => db.saveSetting('monthSeen', String(m).slice(0, 7)),
+    async savePicture(name, png) { const i = nativeImage.createFromDataURL(String(png)); if (i.isEmpty()) throw new Error('unreadable-file'); const { filePath } = await dialog.showSaveDialog(win!, { defaultPath: join(app.getPath('pictures'), basename(String(name))), filters: [{ name: 'PNG', extensions: ['png'] }] }); if (!filePath) return false; writeFileSync(filePath, i.toPNG()); return true },
+    transcribe: s => voice.write(s, settings.language), quickWorks: () => small?.keysFree ?? true,
+    updateState: () => updates.state, checkForUpdate: () => updates.check(), installUpdate: () => updates.install(),
     about: () => ({ version: app.getVersion(), dataFolder: folder })
   }
   ipcMain.handle('nexus', async (e, method: keyof NexusApi, args: unknown[]) => {
     if (e.senderFrame !== win?.webContents.mainFrame || !ours(e.senderFrame!.url) || !METHODS.includes(method)) return { ok: false, error: 'refused' }
     try { return { ok: true, value: await (api[method] as (...a: unknown[]) => unknown)(...args) } } catch (err) { return { ok: false, error: (err as Error).message } }
   })
-  app.on('before-quit', () => { chat.stopAll(); browser.closeAll(); tools.close(); db.forgetTemporary() })
+  app.on('before-quit', () => { chat.stopAll(); browser.closeAll(); small?.close(); voice.close(); tools.close(); db.forgetTemporary() })
 
   protocol.handle('nexus-page', q => { const page = previews.get(new URL(q.url).hostname); return new Response(page ?? '', { status: page === undefined ? 404 : 200, headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': PAGE_RULES } }) })
-  session.defaultSession.setPermissionRequestHandler((_w, p, ok) => ok(p === 'clipboard-sanitized-write'))
+  session.defaultSession.setPermissionRequestHandler((_w, p, ok, d) => ok(p === 'clipboard-sanitized-write' || p === 'media' && ours(_w.getURL(), _w === win?.webContents ? 'index.html' : 'quick.html') && (d as Electron.MediaAccessPermissionRequest).mediaTypes?.join() === 'audio')) // the microphone, never the camera
   win = new BrowserWindow({ width: 1320, height: 860, minWidth: 420, minHeight: 520, show: false, backgroundColor: settings.theme.colors.bg, title: 'NEXUS', titleBarStyle: 'hidden', titleBarOverlay: bar(), icon: join(import.meta.dirname, '../../build/icon.png'), webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: true } })
   guardLink(win.webContents, link)
   // Opens over the whole screen, still a window. F11 hides the task bar too.
@@ -142,8 +161,20 @@ function start() {
   win.webContents.on('will-navigate', (e, url) => { if (!ours(url)) e.preventDefault() })
   let fell = 0 // the window can crash when the PC runs out of memory: answers go on here, so it is shown again, but not in a loop
   win.webContents.on('render-process-gone', (_e, d) => { if (d.reason === 'clean-exit' || Date.now() - fell < 10_000) return; fell = Date.now(); setTimeout(() => { if (win && !win.isDestroyed()) win.webContents.reload() }, 300) })
-  win.on('closed', () => { win = null; browser.closeAll() })
+  win.on('closed', () => { win = null; browser.closeAll(); small?.close(); voice.close() })
   void (devUrl ? win.loadURL(devUrl) : win.loadFile(page))
+
+  small = new Small({
+    settings: () => settings, load: (w, name) => void (devUrl ? w.loadURL(`${devUrl}/${name}`) : w.loadFile(pageAt(name))).catch(() => {}), ours: url => ours(url, 'desk.html') || ours(url, 'quick.html'),
+    title: id => { try { const c = db.conversation(id); return { title: c.title, temporary: c.temporary } } catch { return null } },
+    show: id => { if (!win) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); if (id) win.webContents.send('nexus:event', { type: 'show', conversationId: id } satisfies ChatEvent) },
+    answer: (id, how) => chat.answerAsk(id, how), stop: id => chat.stop(id), send: r => chat.send(r), messages: id => db.messages(id), transcribe: s => voice.write(s, settings.language), front: () => !!win?.isFocused()
+  }, join(import.meta.dirname, '../preload/small.cjs'), testing)
+  small.bind()
+  // Out of sight, out on the desktop. A short wait: moving between two windows of NEXUS is not leaving.
+  const check = (gone = !win?.isFocused()) => { small?.leave(gone); tellAway() }
+  if (testing) { app.on('nexus-away' as 'activate', ((_e: unknown, gone: boolean) => check(gone)) as never); app.on('nexus-quick' as 'activate', () => small?.toggle()) }
+  else { win.on('blur', () => setTimeout(() => { if (win && !win.isDestroyed()) check() }, 350)); win.on('focus', () => check()) }
 }
 
 if (!app.requestSingleInstanceLock()) app.quit()

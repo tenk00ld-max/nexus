@@ -2,7 +2,7 @@
 export const JOINTS = ['up', 'pitch', 'roll', 'lean', 'twist', 'headX', 'headY', 'headZ', 'raX', 'raY', 'raZ', 'reX', 'laX', 'laY', 'laZ', 'leX', 'rlX', 'rlZ', 'rkX', 'llX', 'llZ', 'lkX', 'yaw', 'squash'] as const
 export type Joint = (typeof JOINTS)[number]
 export type Pose = Partial<Record<Joint, number>>
-export type Act = 'idle' | 'walk' | 'run' | 'think' | 'write' | 'sit' | 'sleep' | 'wave' | 'happy' | 'sad' | 'crouch' | 'air' | 'fall' | 'held' | 'land' | 'stretch' | 'dance' | 'climb' | 'cling' | 'slide' | 'hang' | 'pull' | 'look' | 'yawn' | 'pushup' | 'spin' | 'knock' | 'clap'
+export type Act = 'idle' | 'walk' | 'run' | 'think' | 'write' | 'sit' | 'sleep' | 'wave' | 'happy' | 'sad' | 'crouch' | 'air' | 'fall' | 'held' | 'land' | 'stretch' | 'dance' | 'climb' | 'cling' | 'slide' | 'hang' | 'pull' | 'look' | 'yawn' | 'pushup' | 'spin' | 'knock' | 'clap' | 'fly' | 'throw' | 'mine' | 'slash' | 'fish' | 'revive'
 
 const { sin, cos, abs, PI, max, min } = Math
 const beat = (t: number, hz: number, shift = 0) => sin(t * hz * 2 * PI + shift)
@@ -46,8 +46,16 @@ export function pose(act: Act, t: number, speed = 1): Pose {
     // On the glass of the screen.
     case 'knock': { const w = t % 1.5, tap = w < 0.75 ? max(0, sin(w / 0.25 * PI * 2)) : 0; return { lean: 0.24, headX: -0.12, headZ: 0.12, raX: -1.75 - tap * 0.32, reX: -0.75 + tap * 0.6, raZ: 0.12, laX: -0.25, laZ: 0.15, leX: -0.5, rlX: -0.12, llX: 0.12 } }
     case 'clap': { const c = abs(beat(t, 1.9)); return { up: abs(beat(t, 1.9)) * 0.7, headX: -0.1, headZ: beat(t, 0.95) * 0.1, raX: -1.35, laX: -1.35, raZ: 0.62 - c * 0.5, laZ: -0.62 + c * 0.5, reX: -0.55, leX: -0.55 } }
+    // Flat on the air, arms along the body: the wings do the rest.
+    case 'fly': return { up: beat(t, 0.8) * 0.7, pitch: 1.12 + beat(t, 0.5) * 0.05, headX: -0.75, raX: 0.25, laX: 0.25, raZ: -0.3, laZ: 0.3, reX: -0.1, leX: -0.1, rlX: 0.06 + beat(t, 1.1) * 0.08, llX: 0.06 - beat(t, 1.1) * 0.08, rkX: 0.12, lkX: 0.12 }
+    case 'throw': { const k = ease(t / 0.24), hit = ease((t - 0.26) / 0.12); return { lean: -0.16 * k + 0.4 * hit, twist: -0.5 * k + 0.9 * hit, raX: 0.9 * k - 3.1 * hit, raZ: -0.35, reX: -1.3 * k + 1.1 * hit, laX: -0.9 * k + 1.2 * hit, laZ: 0.2, rlX: 0.3 * k, llX: -0.4 * k, lkX: 0.3 } }
+    case 'mine': { const w = (t % 0.62) / 0.62, up = w < 0.6 ? ease(w / 0.6) : 1 - ease((w - 0.6) / 0.22); return { lean: 0.34 - up * 0.22, twist: 0.25 - up * 0.35, headX: 0.25 - up * 0.2, raX: -0.75 - up * 1.75, reX: -0.25 - up * 0.5, raZ: 0.1, laX: -0.35, laZ: 0.12, leX: -0.5, rlX: 0.3, llX: -0.42, lkX: 0.45, rkX: 0.15, up: -0.7 } }
+    case 'slash': { const w = (t % 0.8) / 0.8, side = Math.floor(t / 0.8) % 2 ? -1 : 1, k = ease(w / 0.35) - ease((w - 0.75) / 0.25), a = -1 + k * 2; return { up: -1.2 + abs(sin(w * PI)) * 0.8, lean: 0.2, twist: side * a * 0.6, headY: -side * a * 0.35, raX: -1.5 - (1 - k) * 0.7 * side, raY: side * a * 0.7, raZ: side * a * 0.5, reX: -0.35, laX: 0.35, laZ: 0.6, leX: -0.8, rlX: 0.35, llX: -0.6, lkX: 0.8, rkX: 0.2 } }
+    case 'fish': { const pull = t % 6 > 5.2 ? sin((t % 6 - 5.2) / 0.8 * PI) : 0; return { ...pose('sit', t), lean: 0.02 - pull * 0.2, raX: -1.15 - pull * 0.6, raZ: 0.1, reX: -0.3, laX: -0.35, laZ: -0.15, leX: -0.7, headX: 0.22 - pull * 0.3 } }
+    // Down on one knee, then up again, the totem held high.
+    case 'revive': { const k = ease((t - 0.5) / 0.4); return { up: -4.5 * (1 - k) + abs(sin(max(0, t - 0.9) * 5)) * 1.4 * k, lean: 0.4 * (1 - k), headX: 0.5 - 0.75 * k, rlX: -1.3 * (1 - k), rkX: 1.6 * (1 - k), llX: 0.2 * (1 - k), lkX: 1.3 * (1 - k), raX: -0.4 - 2.5 * k, raZ: -0.1, reX: -0.2, laX: 0.2 * k, laZ: 0.15 + 0.6 * k } }
     case 'dance': { const s = beat(t, 1), d = beat(t, 2); return { up: abs(s) * 1.3 - 0.8, roll: s * 0.11, twist: s * 0.36, headZ: -s * 0.2, raX: -1.2 + d * 0.4, laX: -1.2 - d * 0.4, reX: -1.3 - d * 0.35, leX: -1.3 + d * 0.35, rlX: -max(0, s) * 0.5, rkX: max(0, s) * 0.9 + 0.12, llX: -max(0, -s) * 0.5, lkX: max(0, -s) * 0.9 + 0.12 } }
   }
 }
 /** How quickly the joints follow: fast for hits and steps, slow for settling down. */
-export const pace = (a: Act) => ({ walk: 18, run: 22, write: 11, happy: 20, land: 26, crouch: 24, air: 14, fall: 15, held: 12, dance: 15, wave: 13, sleep: 3.4, sit: 6, think: 6, sad: 5, idle: 7, stretch: 9, climb: 20, cling: 7, slide: 14, hang: 13, pull: 24, look: 7, yawn: 8, pushup: 14, spin: 22, knock: 18, clap: 18 })[a]
+export const pace = (a: Act) => ({ walk: 18, run: 22, write: 11, happy: 20, land: 26, crouch: 24, air: 14, fall: 15, held: 12, dance: 15, wave: 13, sleep: 3.4, sit: 6, think: 6, sad: 5, idle: 7, stretch: 9, climb: 20, cling: 7, slide: 14, hang: 13, pull: 24, look: 7, yawn: 8, pushup: 14, spin: 22, knock: 18, clap: 18, fly: 7, throw: 26, mine: 24, slash: 26, fish: 8, revive: 13 })[a]

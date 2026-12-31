@@ -1,11 +1,11 @@
-import { Asterisk, Bot, Brain, FolderKanban, Gem, Link2, MessagesSquare, Plug, Settings2, type LucideIcon } from 'lucide-react'
+import { Asterisk, Bot, Brain, CalendarHeart, FolderKanban, Gem, Link2, MessagesSquare, Plug, Settings2, type LucideIcon } from 'lucide-react'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useT } from '../i18n.ts'
 import { useNexus, type View } from '../store.ts'
 import { Icon } from './ui.tsx'
 import { Pop } from './Pop.tsx'
 
-const PLACES: { id: View; icon: LucideIcon; later?: boolean }[] = [{ id: 'workspace', icon: MessagesSquare }, { id: 'projects', icon: FolderKanban }, { id: 'agents', icon: Bot }, { id: 'claude', icon: Asterisk }, { id: 'integrations', icon: Plug }, { id: 'link', icon: Link2 }, { id: 'settings', icon: Settings2 }, { id: 'brain', icon: Brain, later: true }, { id: 'emerald', icon: Gem, later: true }]
+const PLACES: { id: View; icon: LucideIcon; later?: boolean }[] = [{ id: 'workspace', icon: MessagesSquare }, { id: 'projects', icon: FolderKanban }, { id: 'agents', icon: Bot }, { id: 'claude', icon: Asterisk }, { id: 'integrations', icon: Plug }, { id: 'link', icon: Link2 }, { id: 'month', icon: CalendarHeart }, { id: 'settings', icon: Settings2 }, { id: 'brain', icon: Brain, later: true }, { id: 'emerald', icon: Gem, later: true }]
 
 /** Every page of NEXUS except the conversations, folded into one gear. */
 export function Gear({ align }: { align?: 'start' | 'end' }) {

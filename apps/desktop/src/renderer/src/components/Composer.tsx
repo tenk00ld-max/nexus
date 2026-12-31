@@ -5,6 +5,7 @@ import type { Attachment } from '../../../shared/api.ts'
 import { commandNamed, runFirst, runTyped, slashAt } from '../commands.ts'
 import { useT, type Key } from '../i18n.ts'
 import { api, fail, save, send, setDraft, useDraft, useNexus } from '../store.ts'
+import { Mic } from './Mic.tsx'
 import { ColorWheel } from './ColorWheel.tsx'
 import { ModelMenu } from './ModelMenu.tsx'
 import { Pop, Select } from './Pop.tsx'
@@ -109,6 +110,7 @@ export function Composer({ busy }: { busy: boolean }) {
         <textarea ref={box} rows={1} aria-label={t('write')} placeholder={t(busy ? 'writeBusy' : 'write')} value={d.text} readOnly={working} aria-autocomplete="list" aria-controls={slash ? 'slash' : undefined} aria-activedescendant={slash ? `slash-${on}` : undefined} onChange={e => { setDraft({ text: e.target.value }); setCaret(e.target.selectionStart); setHidden(null) }} onSelect={e => setCaret(e.currentTarget.selectionStart)}
           onPaste={e => { if (e.clipboardData.files.length) { e.preventDefault(); void addFiles([...e.clipboardData.files], d.attachments) } }}
           onKeyDown={key} className="max-h-[40vh] min-h-9 flex-1 resize-none bg-transparent py-1.5 leading-6 select-text" />
+        <Mic disabled={working} write={api.transcribe} put={x => { const id = active ?? '', was = useNexus.getState().drafts[id]?.text ?? ''; setDraft({ text: `${was}${was && !/\s$/.test(was) ? ' ' : ''}${x}`, spoken: true }, id) }} />
         {busy && full && <button type="button" title={t('sendNow')} aria-label={t('sendNow')} disabled={working} onClick={go} className="press flex h-9 shrink-0 items-center gap-2 rounded-full border border-line px-3 text-[0.86rem] text-muted hover:text-text">{t('ctrlEnter')}<ArrowUp size={16} className="text-accent" /></button>}
         {busy ? <button type="button" aria-label={t('stop')} title={t('stop')} onClick={() => api.stop(active!)} className="pop-in grid size-9 shrink-0 place-items-center rounded-full border border-accent text-accent"><Square size={13} fill="currentColor" /></button>
           : <button type="button" aria-label={t('send')} title={t('send')} disabled={!full || working} onClick={go} className="send grid size-9 shrink-0 place-items-center rounded-full bg-accent text-on-accent transition-colors enabled:hover:bg-glow"><ArrowUp size={18} strokeWidth={2.4} /></button>}

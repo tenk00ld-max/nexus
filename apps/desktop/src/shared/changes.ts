@@ -2,6 +2,13 @@ import type { News } from './api.ts'
 
 /** Newest first. Written for people, shown once after an update. Add an entry with every version. */
 export const CHANGES: News[] = [
+  { version: '1.0.0', items: [
+    ['Your buddy grows with your work. It earns armour, elytra to fly, an ender pearl to teleport, a parrot and more. What you already did counts: open its chest in Settings, Buddy.', 'Ton buddy évolue avec ton travail. Il gagne des armures, des élytres pour voler, une perle pour se téléporter, un perroquet et d’autres objets. Ce que tu as déjà fait compte : ouvre son coffre dans Réglages, Buddy.'],
+    ['It goes out on the desktop when you leave NEXUS. It walks on your windows, comes to say when Claude is done or needs you, and tells you where the work is when you click it.', 'Il sort sur le bureau quand tu quittes NEXUS des yeux. Il marche sur tes fenêtres, vient te dire quand Claude a fini ou a besoin de toi, et te dit où en est le travail quand tu cliques dessus.'],
+    ['Quick bar: Ctrl + Alt + N asks a question from anywhere, over your other programs. It can show your screen to Claude.', 'Bulle rapide : Ctrl + Alt + N pose une question depuis n’importe où, par-dessus tes autres logiciels. Elle peut montrer ton écran à Claude.'],
+    ['Speak instead of typing: the microphone, or Ctrl + D. Your voice stays on this PC and uses no credits.', 'Parle au lieu d’écrire : le micro, ou Ctrl + D. Ta voix reste sur ce PC et n’utilise aucun crédit.'],
+    ['Month in review: your projects, your hours, your numbers, and a picture to share. It opens by itself at the start of each month.', 'Bilan du mois : tes projets, tes heures, tes chiffres, et une image à partager. Il s’ouvre tout seul au début de chaque mois.']
+  ] },
   { version: '0.9.0', items: [
     ['Claude remembers: it keeps what it learns for next time, and shares its notes with Claude Code. You can turn this off in Settings.', 'Claude se souvient : il garde ce qu’il apprend pour la prochaine fois, et partage ses notes avec Claude Code. Tu peux couper ça dans Réglages.'],
     ['Claude has its own browser. It opens a page, reads it, clicks, writes and looks at it, on a phone size too. It asks for each new site, and you type your passwords yourself.', 'Claude a son propre navigateur. Il ouvre une page, la lit, clique, écrit et la regarde, même en taille téléphone. Il demande pour chaque nouveau site, et c’est toi qui tapes tes mots de passe.'],

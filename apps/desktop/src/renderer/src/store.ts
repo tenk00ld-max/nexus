@@ -1,12 +1,12 @@
 import { create } from 'zustand'
 import type { AccessAsk, Attachment, Category, Conversation, Message, PlanUsage, Project, ProviderStatus, RemoteApi, Settings, UpdateState } from '../../shared/api.ts'
 import type { Mood } from '@nexus/buddy'
-import type { Model } from '@nexus/core'
+import type { Model, Progress } from '@nexus/core'
 
 declare global { interface Window { nexus: RemoteApi } }
 export const api = window.nexus
-export type View = 'workspace' | 'agents' | 'brain' | 'emerald' | 'projects' | 'claude' | 'integrations' | 'link' | 'settings'
-export interface Draft { text: string; attachments: Attachment[]; original: string | null }
+export type View = 'workspace' | 'agents' | 'brain' | 'emerald' | 'projects' | 'claude' | 'integrations' | 'link' | 'settings' | 'month'
+export interface Draft { text: string; attachments: Attachment[]; original: string | null; spoken?: boolean }
 const EMPTY: Draft = { text: '', attachments: [], original: null }
 
 interface State {
@@ -30,8 +30,19 @@ interface State {
   queued: Record<string, string[]>
   /** What the buddy acts out. */
   mood: Mood
+  /** The buddy is out on the desktop. */
+  away: boolean
+  /** It stands on a page of the month: there is only one of it. */
+  posing?: boolean
+  progress: Progress | null
+  /** Items just earned, shown once. */
+  gained: string[]
+  /** The page of the settings to open. */
+  tab?: 'general' | 'buddy'
+  /** The month to look back on. */
+  month?: string
 }
-export const useNexus = create<State>(() => ({ ready: false, view: 'workspace', settings: null as unknown as Settings, models: [], status: null, usage: [], conversations: [], categories: [], projects: [], active: null, projectId: null, messages: [], drafts: {}, pickedModel: null, notice: null, update: null, history: localStorage.folded !== '1' && innerWidth > 900, temporary: false, preview: null, asks: [], queued: {}, mood: 'free' }))
+export const useNexus = create<State>(() => ({ ready: false, view: 'workspace', settings: null as unknown as Settings, models: [], status: null, usage: [], conversations: [], categories: [], projects: [], active: null, projectId: null, messages: [], drafts: {}, pickedModel: null, notice: null, update: null, history: localStorage.folded !== '1' && innerWidth > 900, temporary: false, preview: null, asks: [], queued: {}, mood: 'free', away: false, progress: null, gained: [] }))
 useNexus.subscribe((s, was) => { if (s.history !== was.history) localStorage.folded = s.history ? '0' : '1' })
 const { setState: set, getState: get } = useNexus
 
@@ -52,7 +63,7 @@ export async function save(patch: Partial<Omit<Settings, 'claudePath'>>) {
 }
 export async function load() {
   const [settings, conversations, categories, projects] = await Promise.all([api.settings(), api.conversations(), api.categories(), api.projects()])
-  kept = settings.theme; set({ settings, conversations, categories, projects, ready: true, asks: await api.asks(), update: await api.updateState() }); void refreshAIs()
+  kept = settings.theme; set({ settings, conversations, categories, projects, ready: true, asks: await api.asks(), progress: await api.progress(), update: await api.updateState() }); void refreshAIs()
 }
 /** The plan as Claude Code names it, with a capital. */
 export const planName = (plan: string) => plan[0]!.toUpperCase() + plan.slice(1)
@@ -66,7 +77,7 @@ export async function send() {
   const { active, drafts, projectId, pickedModel, temporary } = get(), d = drafts[active ?? ''] ?? EMPTY; if (!d.text.trim() && !d.attachments.length) return
   setDraft(EMPTY)
   try {
-    const { conversationId } = await api.send({ conversationId: active, projectId, text: d.text, attachments: d.attachments, model: pickedModel, temporary })
+    const { conversationId } = await api.send({ conversationId: active, projectId, text: d.text, attachments: d.attachments, model: pickedModel, temporary, spoken: d.spoken })
     const conversations = await api.conversations(); set({ conversations }); if (!active && get().active === null) await open(conversationId, projectId, temporary)
   } catch (e) { setDraft(d, active ?? ''); fail(e) } // the message is never lost
 }
@@ -88,6 +99,9 @@ api.onEvent(e => {
   if (e.type === 'asks') return set({ asks: e.asks })
   if (e.type === 'queued') return set({ queued: { ...s.queued, [e.conversationId]: e.texts } })
   if (e.type === 'gone') return set({ messages: s.messages.filter(m => m.id !== e.messageId) })
+  if (e.type === 'away') return set({ away: e.away })
+  if (e.type === 'show') return void open(e.conversationId)
+  if (e.type === 'progress') return set({ progress: e.progress, ...(e.gained.length ? { gained: e.gained } : {}), ...(e.settings && s.settings ? { settings: { ...s.settings, buddy: e.settings.buddy } } : {}) })
   if (e.type === 'usage') set({ usage: e.usage })
   else if (e.type === 'conversations') void api.conversations().then(conversations => { set({ conversations }); const a = get().active; if (a && !get().temporary && !conversations.some(c => c.id === a)) void open(null) })
   else if (e.type === 'update') set({ update: e.update })

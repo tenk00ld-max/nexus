@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
+import { summary, worth, type Deed, type Month } from '@nexus/core'
 import type { Attachment, Category, Conversation, Message, Project, RouteRecord } from '../shared/api.ts'
 
 /** Each entry brings the database from version n to n + 1. Never edit one that has shipped. */
@@ -24,6 +25,14 @@ const MIGRATIONS = [`
   alter table conversations add column source_count integer;
 `, `
   alter table conversations add column temporary integer not null default 0;
+`, `
+  create table activity (id integer primary key autoincrement, at integer not null, kind text not null, conversation_id text not null, project_id text, model text, words integer not null default 0, tokens integer not null default 0,
+    files integer not null default 0, steps integer not null default 0, ms integer not null default 0, spoken integer not null default 0) strict;
+  create index activity_by_time on activity(at);
+  insert into activity (at, kind, conversation_id, project_id, model, words, tokens, files, steps)
+    select m.created_at, case m.role when 'user' then 'sent' else 'answer' end, c.id, c.project_id, m.model, length(trim(m.text)) - length(replace(trim(m.text), ' ', '')) + 1,
+      coalesce(json_extract(m.trace, '$.spent.written'), 0), coalesce(json_array_length(m.trace, '$.files'), 0), coalesce(json_array_length(m.trace, '$.steps'), 0)
+    from messages m join conversations c on c.id = m.conversation_id where c.temporary = 0 and c.source is null and (m.role = 'user' or m.status = 'done') group by m.role, m.created_at, m.text order by m.created_at;
 `]
 
 type Row = Record<string, any>
@@ -123,15 +132,28 @@ export class Database {
   setProjectFolder(id: string, folder: string | null) { this.run('update projects set folder = ?, can_read = 0, can_write = 0 where id = ?', folder, id); return this.project(id) }
   deleteProject(id: string) { this.run('delete from projects where id = ?', id) }
 
+  /** Remembers that something was done, never what was said. A temporary conversation leaves nothing. */
+  count(m: Message, spoken = false) {
+    const c = this.conversation(m.conversationId); if (c.temporary) return; const t = m.trace, sent = m.role === 'user'
+    this.run('insert into activity (at, kind, conversation_id, project_id, model, words, tokens, files, steps, ms, spoken) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', sent ? m.createdAt : Date.now(), sent ? 'sent' : 'answer', c.id, c.projectId, m.model, m.text.trim().split(/\s+/).length, Math.round(t?.spent?.written ?? 0), t?.files.length ?? 0, t?.steps?.length ?? 0, sent ? 0 : Date.now() - m.createdAt, Number(spoken))
+  }
+  deeds(): Deed[] { return this.all('select * from activity order by at').map(r => ({ at: r.at, kind: r.kind, place: r.project_id ? `p:${r.project_id}` : `c:${r.conversation_id}`, conversation: r.conversation_id, model: r.model, words: r.words, tokens: r.tokens, files: r.files, steps: r.steps, ms: r.ms, spoken: !!r.spoken })) }
+  xp() { return this.deeds().reduce((n, d) => n + worth(d), 0) }
+  /** The month, with the names of what still exists. */
+  month(month: string): Month & { names: Record<string, string> } {
+    const m = summary(this.deeds(), month), projects = new Map(this.projects().map(p => [`p:${p.id}`, p.name])), chats = new Map(this.conversations().map(c => [`c:${c.id}`, c.title]))
+    return { ...m, names: Object.fromEntries(m.places.flatMap(({ id }) => { const n = projects.get(id) ?? chats.get(id); return n ? [[id, n]] : [] })) }
+  }
+
   addRoute(r: Omit<RouteRecord, 'id' | 'at'>) { this.run('insert into routes (at, conversation_id, model_id, how, task, complexity, reasons) values (?, ?, ?, ?, ?, ?, ?)', Date.now(), r.conversationId, r.modelId, r.how, r.task, r.complexity, JSON.stringify(r.reasons)) }
   routes(): RouteRecord[] { return this.all('select * from routes order by id desc limit 200').map(r => ({ id: r.id, at: r.at, conversationId: r.conversation_id, modelId: r.model_id, how: r.how, task: r.task, complexity: r.complexity, reasons: JSON.parse(r.reasons) })) }
   clearRoutes() { this.run('delete from routes') }
 
-  dump() { return { conversations: this.conversations().map(c => ({ ...c, messages: this.messages(c.id) })), categories: this.categories(), projects: this.projects(), routes: this.routes() } }
+  dump() { return { conversations: this.conversations().map(c => ({ ...c, messages: this.messages(c.id) })), categories: this.categories(), projects: this.projects(), routes: this.routes(), activity: this.deeds() } }
   erase() {
     // Which Claude Code conversations were already brought in stays known, or the next start would bring them all back.
     const seen = this.setting('claudeHistory') as Record<string, object> | undefined
-    this.db.exec('delete from messages; delete from conversations; delete from projects; delete from categories; delete from routes; delete from settings; vacuum; pragma wal_checkpoint(truncate)')
+    this.db.exec('delete from messages; delete from conversations; delete from projects; delete from categories; delete from routes; delete from activity; delete from settings; vacuum; pragma wal_checkpoint(truncate)')
     if (seen) this.saveSetting('claudeHistory', Object.fromEntries(Object.entries(seen).map(([k, v]) => [k, { ...v, kept: true }])))
   }
 }

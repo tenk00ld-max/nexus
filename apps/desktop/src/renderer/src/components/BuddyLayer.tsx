@@ -28,11 +28,12 @@ function walls(): Wall[] {
   const out: Wall[] = [], panes = [...document.querySelectorAll<HTMLElement>('[data-wall]:not([inert])')].map(e => ({ e, r: e.getBoundingClientRect() })), left = panes.find(p => p.r.left < innerWidth / 3), right = panes.find(p => p.r.right > innerWidth * 2 / 3)
   out.push({ x: left ? left.r.right : 0, side: -1, top: 0, bottom: innerHeight, key: left?.e ?? 'left' }, { x: right ? right.r.left : innerWidth, side: 1, top: 0, bottom: innerHeight, key: right?.e ?? 'right' }); return out
 }
-const talk = (m: Moment) => { const { buddy, language, person } = useNexus.getState().settings; return buddy.talks ? lineFor(m, language, person.name) : null }
+const word = (m: Moment) => { const { buddy, language, person } = useNexus.getState().settings; return buddy.talks ? lineFor(m, language, person.name) : null }
 export function BuddyLayer() {
   const t = useT(), ref = useRef<Buddy | null>(null), mood = useNexus(s => s.mood), { buddy: b, theme } = useNexus(s => s.settings)
-  useEffect(() => { ref.current = buddyRef.current = mountBuddy({ perches, walls, talk, dropped, floor: false, height: b.height, accent: theme.colors.accent, calm: !theme.animations, sleepAfter: b.sleepAfter, label: t('buddy') }); if (!ref.current) fail(new Error('no-3d')); return () => { ref.current?.destroy(); ref.current = buddyRef.current = null } }, []) // eslint-disable-line
+  useEffect(() => { ref.current = buddyRef.current = mountBuddy({ perches, walls, talk: word, dropped, wears: b.wears, floor: false, height: b.height, accent: theme.colors.accent, calm: !theme.animations, sleepAfter: b.sleepAfter, label: t('buddy') }); if (!ref.current) fail(new Error('no-3d')); return () => { ref.current?.destroy(); ref.current = buddyRef.current = null } }, []) // eslint-disable-line
   useEffect(() => { ref.current?.set({ height: b.height, accent: theme.colors.accent, calm: !theme.animations, sleepAfter: b.sleepAfter, label: t('buddy') }) }, [b.height, b.sleepAfter, theme.colors.accent, theme.animations]) // eslint-disable-line
+  useEffect(() => { ref.current?.set({ wears: b.wears }) }, [b.wears])
   useEffect(() => { let on = true; if (b.skin) loadSkin(b.skin).then(skin => { if (on) ref.current?.set({ skin }) }, fail); else ref.current?.set({ skin: null }); return () => { on = false } }, [b.skin])
   useEffect(() => { ref.current?.mood(mood); if (mood !== 'happy' && mood !== 'sad') return; const id = setTimeout(() => useNexus.setState(s => s.mood === mood ? { mood: 'free' } : {}), 3000); return () => clearTimeout(id) }, [mood])
   return null

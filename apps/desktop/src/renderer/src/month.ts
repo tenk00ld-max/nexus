@@ -1,0 +1,2 @@
+export const monthName = (m: string, lang: string, year = false) => { const [y, n] = m.split('-').map(Number) as [number, number]; return new Date(y, n - 1, 1).toLocaleDateString(lang, { month: 'long', ...(year ? { year: 'numeric' } : {}) }) }
+export const span = (ms: number, lang: string) => { const min = Math.round(ms / 60_000), h = Math.floor(min / 60); return h ? `${h.toLocaleString(lang)} h ${String(min % 60).padStart(2, '0')}` : min ? `${min} min` : `${Math.round(ms / 1000)} s` }

@@ -1,22 +1,24 @@
-import { BUBBLES, isDark, PANELS, themeVars } from '@nexus/core'
 import { ArrowLeft, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { AccessElsewhere } from './components/AccessCard.tsx'
 import { BuddyLayer } from './components/BuddyLayer.tsx'
 import { Gear } from './components/Gear.tsx'
 import { Launch } from './components/Launch.tsx'
+import { LevelUp } from './components/LevelUp.tsx'
 import { Palette } from './components/Palette.tsx'
 import { Preview } from './components/Work.tsx'
 import { Secret } from './components/Secret.tsx'
 import { Icon } from './components/ui.tsx'
 import { explain, useT, type Key } from './i18n.ts'
 import { load, open, useNexus } from './store.ts'
+import { applyTheme } from './theme-dom.ts'
 import { forgetWallpaper, paintWallpaper } from './wallpaper.ts'
 import { Agents } from './views/Agents.tsx'
 import { Claude } from './views/Claude.tsx'
 import { Integrations } from './views/Integrations.tsx'
 import { Link } from './views/Link.tsx'
 import { Projects } from './views/Projects.tsx'
+import { Monthly } from './views/Monthly.tsx'
 import { SettingsView } from './views/Settings.tsx'
 import { Workspace } from './views/Workspace.tsx'
 
@@ -35,10 +37,10 @@ function Wallpaper() {
   return <canvas ref={ref} aria-hidden className="wallpaper" style={{ '--light': wallpaperLight / 100 } as React.CSSProperties} />
 }
 function Shell() {
-  const t = useT(), { view, settings: { theme, language, buddy }, notice } = useNexus()
-  useLayoutEffect(() => { const r = document.documentElement; for (const [k, v] of Object.entries(themeVars(theme))) r.style.setProperty(k, v); r.style.colorScheme = isDark(theme) ? 'dark' : 'light'; r.lang = language; r.classList.toggle('still', !theme.animations); r.classList.toggle('wallpapered', !!theme.wallpaper); r.classList.toggle('right-bar', theme.sidebar === 'right'); for (const [p, all, v] of [['p', PANELS, theme.panels], ['b', BUBBLES, theme.bubbles]] as const) for (const x of all) r.classList.toggle(`${p}-${x}`, x === v) }, [theme, language])
+  const t = useT(), { view, settings: { theme, language, buddy }, notice, away, posing } = useNexus()
+  useLayoutEffect(() => applyTheme(theme, language), [theme, language])
   useEffect(() => {
-    const key = (e: KeyboardEvent) => { if (!(e.ctrlKey || e.metaKey)) return; if (e.key === 'n') { e.preventDefault(); void open(null) } if (e.key === 'k') { e.preventDefault(); useNexus.setState(s => ({ palette: !s.palette })) } if (e.key === 'b') { e.preventDefault(); useNexus.setState(s => ({ history: !s.history })) } }
+    const key = (e: KeyboardEvent) => { if (!(e.ctrlKey || e.metaKey)) return; if (e.key === 'n') { e.preventDefault(); void open(null) } if (e.key === 'k') { e.preventDefault(); useNexus.setState(s => ({ palette: !s.palette })) } if (e.key === 'd') { e.preventDefault(); dispatchEvent(new Event('nexus:dictate')) } if (e.key === 'b') { e.preventDefault(); useNexus.setState(s => ({ history: !s.history })) } }
     addEventListener('keydown', key); return () => removeEventListener('keydown', key)
   }, [])
   useEffect(() => { if (!notice) return; const id = setTimeout(() => useNexus.setState({ notice: null }), 9000); return () => clearTimeout(id) }, [notice])
@@ -46,12 +48,13 @@ function Shell() {
   return <div className="relative h-full overflow-hidden">
     <div aria-hidden className={`backdrop s-${theme.wallpaper ? 'plain' : theme.backdrop}`} />
     {theme.wallpaper && <Wallpaper />}
-    {buddy.enabled && <BuddyLayer />}
+    {buddy.enabled && !away && !posing && <BuddyLayer />}
     {home ? <main className="h-full"><Workspace /></main> : <div className="flex h-full flex-col">
       <header className="drag chrome flex h-13 shrink-0 items-center gap-1 px-3"><button type="button" onClick={() => useNexus.setState({ view: 'workspace' })} className="back frame flex h-8 items-center gap-2 px-3 text-[0.93rem] text-muted transition-colors hover:text-text"><ArrowLeft size={16} />{t('workspace')}</button><Gear /></header>
-      <main key={view} className="arrive min-h-0 flex-1">{view === 'agents' ? <Agents /> : view === 'projects' ? <Projects /> : view === 'claude' ? <Claude /> : view === 'integrations' ? <Integrations /> : view === 'link' ? <Link /> : view === 'settings' ? <SettingsView /> : <Later title={view} text={`${view}Later`} />}</main></div>}
+      <main key={view} className="arrive min-h-0 flex-1">{view === 'agents' ? <Agents /> : view === 'projects' ? <Projects /> : view === 'claude' ? <Claude /> : view === 'integrations' ? <Integrations /> : view === 'link' ? <Link /> : view === 'settings' ? <SettingsView /> : view === 'month' ? <Monthly /> : <Later title={view} text={`${view}Later`} />}</main></div>}
     <AccessElsewhere />
     <Launch />
+    <LevelUp />
     <Palette />
     <Preview />
     <Secret />

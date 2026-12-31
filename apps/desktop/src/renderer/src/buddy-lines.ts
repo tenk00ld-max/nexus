@@ -19,6 +19,12 @@ const LINES: Record<Moment, Lines> = {
   wake: [['I was not sleeping!', 'Je dormais pas !'], ['Mmh? What?', 'Hein ? Quoi ?']],
   think: [['Hmm, let me see.', 'Hmm, voyons voir.'], ['Good question.', 'Bonne question.']],
   write: [['I am on it.', 'Je m’en occupe.'], ['Tap tap tap.', 'Tap tap tap.']],
+  fly: [['Wings on!', 'Je déploie les ailes !'], ['See you up there.', 'On se retrouve là-haut.']],
+  pearl: [['Blink and you miss me.', 'Hop, je suis déjà là.'], ['Ouch, my ankles.', 'Aïe, mes chevilles.']],
+  mine: [['Diamonds, maybe?', 'Des diamants, peut-être ?'], ['Never dig straight down.', 'Jamais tout droit vers le bas.']],
+  fish: [['Shh, it is biting.', 'Chut, ça mord.'], ['I am fishing for bugs.', 'Je pêche des bugs.']],
+  slash: [['Take that, creeper!', 'Prends ça, creeper !'], ['Training never stops.', 'Toujours à l’entraînement.']],
+  revive: [['Not today!', 'Pas aujourd’hui !'], ['One more try.', 'On retente.']],
   happy: [['Done!', 'C’est prêt !'], ['There you go.', 'Et voilà.'], ['We make a good team.', 'On fait une bonne équipe.']],
   sad: [['Ouch, that broke.', 'Aïe, ça a cassé.'], ['Not my fault. Well…', 'C’est pas moi. Enfin…']]
 }

@@ -3,6 +3,8 @@ import { ASKS, CONCISE, EFFORTS, SPLITS, allowed, BACKDROPS, BUBBLES, COLOR_KEYS
 import { Download, RefreshCw, RotateCcw, Shuffle, Trash2, Upload } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { RouteRecord } from '../../../shared/api.ts'
+import { Wardrobe } from '../components/Wardrobe.tsx'
+import { QUICK } from '../../../shared/api.ts'
 import { Button, Choice, Page, PickImage, readImage, Row, Section, Sure, Switch } from '../components/ui.tsx'
 import { Select } from '../components/Pop.tsx'
 import { useT, type Key } from '../i18n.ts'
@@ -18,9 +20,16 @@ function General() {
       <Row label={t('effort')} hint={t(`efn.${s.effort}`)}><Choice label={t('effort')} value={s.effort} options={(['auto', ...EFFORTS] as const).map(id => ({ id, name: t(`ef.${id}`) }))} onChange={effort => save({ effort })} /></Row>
       <Row label={t('split')} hint={t(`spn.${s.split}`)}><Choice label={t('split')} value={s.split} options={SPLITS.map(id => ({ id, name: t(`sp.${id}`) }))} onChange={split => save({ split })} /></Row>
       <Switch label={t('memory')} hint={t('memoryNote')} on={s.memory} onChange={memory => save({ memory })} /></Section>
+    <QuickKeys />
     <Section title="Prompt OP" hint={t('promptHint')}><Row label={t('mode')}><Choice label={t('mode')} value={s.promptOp.mode} options={MODES.map(m => ({ id: m, name: t(m) }))} onChange={mode => save({ promptOp: { ...s.promptOp, mode } })} /></Row>
       <Row label={t('engine')}><Choice label={t('engine')} value={s.promptOp.engine} options={(['claude', 'templates', 'rules', 'ollama'] as const).map(id => ({ id, name: t(`g.${id}`) }))} onChange={engine => save({ promptOp: { ...s.promptOp, engine } })} /></Row>
       {s.promptOp.engine === 'ollama' && <Row label={t('model')}><Select label={t('model')} value={s.promptOp.localModel ?? ''} options={[{ id: '', name: t('auto') }, ...models.filter(m => m.local)]} onChange={v => save({ promptOp: { ...s.promptOp, localModel: v || null } })} /></Row>}</Section></>
+}
+/** Named the way they are printed on the keyboard. */
+const keyName = (k: string, fr: boolean) => k.replace('Control', 'Ctrl').replace('Shift', fr ? 'Maj' : 'Shift').replace('Space', fr ? 'Espace' : 'Space').replaceAll('+', ' + ')
+function QuickKeys() {
+  const t = useT(), { quick, language } = useNexus(s => s.settings), [works, setWorks] = useState(true); useEffect(() => { let on = true; const id = setTimeout(() => { api.quickWorks().then(x => { if (on) setWorks(x) }, () => {}) }, 200); return () => { on = false; clearTimeout(id) } }, [quick])
+  return <Section title={t('quick')} hint={t('quickHint')}><Row label={t('quickKeys')}><Select label={t('quickKeys')} value={quick} options={QUICK.map(k => ({ id: k, name: k ? keyName(k, language === 'fr') : t('quickNone') }))} onChange={k => save({ quick: k as typeof quick })} />{!works && <p role="status" className="mt-2 text-glow">{t('quickTaken')}</p>}</Row></Section>
 }
 function Models() {
   const t = useT(), { models, settings: s } = useNexus(), r = s.router, [routes, setRoutes] = useState<RouteRecord[]>([])
@@ -68,8 +77,10 @@ function BuddyTab() {
   const t = useT(), b = useNexus(s => s.settings.buddy), [player, setPlayer] = useState(b.player), [busy, setBusy] = useState(false), set = (p: Partial<typeof b>) => save({ buddy: { ...b, ...p } })
   const wear = async () => { setBusy(true); const skin = await attempt(api.fetchSkin(player)); setBusy(false); if (skin) await set({ player: player.trim(), skin }) }
   const file = async (f: File) => { const skin = await new Promise<string>(ok => { const r = new FileReader(); r.onload = () => ok(r.result as string); r.readAsDataURL(f) }); try { if (f.type !== 'image/png') throw new Error('not-a-skin'); await loadSkin(skin); await set({ player: '', skin }); setPlayer('') } catch { fail(new Error('not-a-skin')) } }
-  return <><Section title={t('buddy')} hint={t('buddyHint')}><Switch label={t('buddyOn')} on={b.enabled} onChange={enabled => set({ enabled })} />
+  return <><Wardrobe /><Section title={t('buddy')} hint={t('buddyHint')}><Switch label={t('buddyOn')} on={b.enabled} onChange={enabled => set({ enabled })} />
     <Switch label={t('buddyTalks')} hint={t('buddyTalksHint')} on={b.talks} onChange={talks => set({ talks })} />
+    <Switch label={t('buddyDesktop')} hint={t('buddyDesktopHint')} on={b.desktop} onChange={desktop => set({ desktop })} />
+    <Switch label={t('buddyTells')} hint={t('buddyTellsHint')} on={b.tells} onChange={tells => set({ tells })} />
     <Row label={t('player')} hint={t('playerHint')}><form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); void wear() }}><input aria-label={t('player')} value={player} maxLength={16} placeholder="Notch" onChange={e => setPlayer(e.target.value)} className="field w-56!" /><Button type="submit" kind="main" disabled={busy || player.trim().length < 2}>{t(busy ? 'wearing' : 'wear')}</Button></form></Row>
     <Row label="PNG"><div className="flex flex-wrap gap-2"><PickImage onPick={file}>{t('skinFile')}</PickImage>{b.skin && <Button kind="quiet" onClick={() => { setPlayer(''); void set({ skin: null, player: '' }) }}>{t('suit')}</Button>}</div></Row>
     <Row label={t('size')}><input type="range" aria-label={t('size')} min={60} max={200} value={b.height} onChange={e => set({ height: Number(e.target.value) })} style={fill(b.height, 60, 200)} className="w-full max-w-72" /></Row>
@@ -84,6 +95,7 @@ function Data() {
 }
 const TABS = { general: General, modelsRouter: Models, studio: Studio, buddy: BuddyTab, data: Data }
 export function SettingsView() {
-  const t = useT(), [tab, setTab] = useState<keyof typeof TABS>('general'), Tab = TABS[tab]
+  const t = useT(), asked = useNexus(s => s.tab), [tab, setTab] = useState<keyof typeof TABS>(asked ?? 'general'), Tab = TABS[tab]
+  useEffect(() => { if (asked) { setTab(asked); useNexus.setState({ tab: undefined }) } }, [asked])
   return <Page title={t('settings')}><div role="tablist" className="mb-6 flex flex-wrap gap-x-6 border-b border-line">{(Object.keys(TABS) as (keyof typeof TABS)[]).map(k => <button key={k} type="button" role="tab" aria-selected={k === tab} onClick={() => setTab(k)} className={`-mb-px border-b-2 pb-2.5 transition-colors ${k === tab ? 'border-accent' : 'border-transparent text-muted hover:text-text'}`}>{t(k)}</button>)}</div><div key={tab} className="arrive"><Tab /></div></Page>
 }

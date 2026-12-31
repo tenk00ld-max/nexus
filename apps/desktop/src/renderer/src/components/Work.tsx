@@ -7,7 +7,7 @@ import { api, attempt, open, useNexus } from '../store.ts'
 import { Button } from './ui.tsx'
 
 const STEP: Record<string, Key> = { Bash: 'st.run', PowerShell: 'st.run', WebSearch: 'st.search', WebFetch: 'st.fetch', Read: 'st.read', Glob: 'st.look', Grep: 'st.look', Write: 'st.write', Edit: 'st.edit', Skill: 'st.skill', Agent: 'st.agent', Task: 'st.agent', 'nexus: browser_open': 'st.open', 'nexus: browser_read': 'st.page', 'nexus: browser_act': 'st.act', 'nexus: browser_picture': 'st.picture', 'nexus: remember': 'st.note' }
-const stepOf = (tool: string): Key | undefined => STEP[tool] ?? (/emerald_retiens$/.test(tool) ? 'st.note' : /: emerald_/.test(tool) ? 'st.recall' : undefined)
+export const stepOf = (tool: string): Key | undefined => STEP[tool] ?? (/emerald_retiens$/.test(tool) ? 'st.note' : /: emerald_/.test(tool) ? 'st.recall' : undefined)
 /** What Claude thought and did before it answered: one line, the rest a click away. */
 export function Work({ trace, live }: { trace: Trace | null; live: boolean }) {
   const t = useT(), steps = trace?.steps ?? [], thought = trace?.thought, say = (s: { tool: string; what: string }) => { const k = stepOf(s.tool); return `${k ? t(k) : s.tool}${s.what ? `: ${s.what}` : ''}` }

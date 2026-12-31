@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { News } from '../../../shared/api.ts'
 import { useT, type Key } from '../i18n.ts'
 import { api, attempt, useNexus } from '../store.ts'
+import { monthName } from '../month.ts'
 import { Button, Mark } from './ui.tsx'
 
 function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
@@ -10,10 +11,12 @@ function Dialog({ title, onClose, children }: { title: string; onClose: () => vo
 }
 /** What shows up when NEXUS starts: what the last update brought, then the next one if there is one. */
 export function Launch() {
-  const t = useT(), lang = useNexus(s => s.settings.language), u = useNexus(s => s.update), [news, setNews] = useState<News[]>([]), [later, setLater] = useState(false), [asked, setAsked] = useState(false)
-  useEffect(() => { void api.news().then(setNews, () => {}) }, [])
+  const t = useT(), lang = useNexus(s => s.settings.language), u = useNexus(s => s.update), [news, setNews] = useState<News[]>([]), [due, setDue] = useState<string | null>(null), [later, setLater] = useState(false), [asked, setAsked] = useState(false)
+  useEffect(() => { void api.news().then(setNews, () => {}); void api.monthDue().then(setDue, () => {}) }, [])
   if (news.length) { const close = () => { setNews([]); void attempt(api.newsSeen()) }
     return <Dialog key="news" title={`${t('nowIn')} ${news[0]!.version}`} onClose={close}><div className="mt-5 max-h-[55vh] space-y-5 overflow-y-auto pr-2">{news.map((n, i) => <section key={n.version}>{i > 0 && <h3 className="mb-1.5 text-muted">{t('version')} {n.version}</h3>}<ul className="list-disc space-y-2 pl-5 marker:text-accent">{n.items.map(([en, fr]) => <li key={en}>{lang === 'fr' ? fr : en}</li>)}</ul></section>)}</div><Button kind="main" className="mt-6" autoFocus onClick={close}>{t('gotIt')}</Button></Dialog> }
+  if (due) { const close = () => { setDue(null); void attempt(api.monthSeen(due)) }
+    return <Dialog key="month" title={t('monthReady').replace('{m}', monthName(due, lang))} onClose={close}><p className="mt-4 text-[1.05rem]">{t('monthReadyNote')}</p><div className="mt-6 flex gap-2"><Button kind="main" autoFocus onClick={() => { close(); useNexus.setState({ view: 'month', month: due }) }}>{t('monthSee')}</Button><Button kind="quiet" onClick={close}>{t('notNow')}</Button></div></Dialog> }
   const failed = asked && u?.state === 'error'
   if (!u || later || !(failed || ['available', 'downloading', 'ready'].includes(u.state))) return null
   const go = () => { setAsked(true); void attempt(api.installUpdate()) }

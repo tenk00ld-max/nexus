@@ -23,7 +23,7 @@ const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i
 /** A colour code with its colour beside it. */
 const Swatch = ({ x }: { x: string }) => <span className="whitespace-nowrap"><span aria-hidden className="mr-1 inline-block size-[0.8em] rounded-full border border-line align-[-0.06em]" style={{ background: x }} />{x}</span>
 const withColours = (text: string) => text.split(/(#[0-9a-f]{6}\b)/gi).map((x, i) => i % 2 ? <Swatch key={i} x={x} /> : x)
-const Text = memo(({ text }: { text: string }) => <div className="md"><Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={{
+export const Text = memo(({ text }: { text: string }) => <div className="md"><Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={{
   pre: Code, code: ({ children, className }) => <code className={className}>{!className && typeof children === 'string' && HEX.test(children) ? <Swatch x={children} /> : children}</code>, a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>,
   img: ({ src, alt }) => <a href={String(src)} target="_blank" rel="noreferrer">{alt || String(src)}</a> // a picture from the web would tell its server that you read this
 }}>{text}</Markdown></div>)

@@ -53,6 +53,7 @@ export class Chat {
     const chosen = await this.preview(text, r.model, has('image', r), has('pdf', r)); if (!chosen) throw new Error('no-model')
     const c = r.conversationId ? this.db.conversation(r.conversationId) : this.db.addConversation(titleFrom(text) || r.attachments[0]?.name || 'NEXUS', r.projectId, !!r.temporary)
     const asked = this.db.addMessage({ conversationId: c.id, role: 'user', text, attachments: r.attachments, status: 'done' })
+    if (!alone) this.db.count(asked, r.spoken)
     this.emit({ type: 'message', message: asked }); void this.answer(c.id, asked, chosen, !r.conversationId && !NATIVE.test(text), !alone)
     return { conversationId: c.id }
   }
@@ -64,9 +65,9 @@ export class Chat {
   private taken(id: string, said: string, reply: Message) {
     const all = this.later.get(id) ?? [], read = all.filter(w => !NATIVE.test(w.text) && said.includes(w.text)); if (!read.length || this.running.get(id)?.signal.aborted !== false) return
     this.later.set(id, all.filter(w => !read.includes(w))); this.tellLater(id)
-    if (reply.text.trim() || reply.trace?.steps?.length) { const before = { ...structuredClone(reply), status: 'done' as const }; this.db.saveMessage(before); this.emit({ type: 'message', message: before }) }
+    if (reply.text.trim() || reply.trace?.steps?.length) { const before = { ...structuredClone(reply), status: 'done' as const }; this.db.saveMessage(before); this.db.count(before); this.emit({ type: 'message', message: before }) }
     else { this.db.deleteMessage(reply.id); this.emit({ type: 'gone', messageId: reply.id }) }
-    for (const w of read) this.emit({ type: 'message', message: this.db.addMessage({ conversationId: id, role: 'user', text: w.text, attachments: w.attachments, status: 'done' }) })
+    for (const w of read) { const message = this.db.addMessage({ conversationId: id, role: 'user', text: w.text, attachments: w.attachments, status: 'done' }); this.db.count(message, w.spoken); this.emit({ type: 'message', message }) }
     Object.assign(reply, { trace: null }, this.db.addMessage({ conversationId: id, role: 'assistant', text: '', model: reply.model, status: 'streaming' })); this.emit({ type: 'message', message: { ...reply } })
   }
   async retry(conversationId: string, model: string | null) {
@@ -145,7 +146,7 @@ export class Chat {
     try { this.db.conversation(id) } catch { return } // deleted while it was answering
     if (reply.status !== 'done') this.db.setSession(id, null)
     if (first && head.title && this.db.conversation(id).title === title) this.db.editConversation(id, { title: head.title }) // unless the person renamed it meanwhile
-    this.db.saveMessage(reply); this.db.touch(id)
+    this.db.saveMessage(reply); this.db.touch(id); if (reply.status === 'done') this.db.count(reply)
     this.emit({ type: 'message', message: { ...reply } }); const { session: _, seen: __, ...conversation } = this.db.conversation(id); if (!conversation.temporary) this.emit({ type: 'conversation', conversation })
     for (const w of rest) await this.send(w).catch(() => { this.emit({ type: 'message', message: this.db.addMessage({ conversationId: id, role: 'user', text: w.text, attachments: w.attachments, status: 'done' }) }) }) // never lost, even if no AI is left
     if (split && reply.status === 'done' && this.settings().split === 'auto') for (let i = 0, n = parseSplit(reply.text).tasks.length; i < n; i++) await this.splitOff(reply.id, i, chosen.how === 'manual' ? chosen.model.id : null).catch(e => console.error('split', e)) // its card then offers to open it by hand

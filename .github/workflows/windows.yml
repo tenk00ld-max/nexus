@@ -11,6 +11,7 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm test
+      - run: npm run voice -w @nexus/desktop
       - run: npx electron-vite build && npx electron-builder --win --publish never -c.publish.provider=github -c.publish.owner=${{ github.repository_owner }} -c.publish.repo=${{ github.event.repository.name }}
         working-directory: apps/desktop
         shell: bash
@@ -23,6 +24,7 @@ jobs:
           if (!$exe) { throw 'NEXUS was not installed' }
           "Installed in $($exe.FullName)"
           if (!(Test-Path (Join-Path $exe.DirectoryName 'resources/app-update.yml'))) { throw 'NEXUS could not update itself: app-update.yml is missing' }
+          if (!(Test-Path (Join-Path $exe.DirectoryName 'resources/voice/whisper-small/onnx/encoder_model_q4.onnx'))) { throw 'Dictation is missing' }
           Start-Process $exe.FullName; Start-Sleep 20
           $window = Get-Process NEXUS -ErrorAction SilentlyContinue | Where-Object MainWindowTitle
           if (!$window) { throw 'NEXUS did not open a window' }
