@@ -44,6 +44,17 @@ if (said.includes('DO IT')) { // asks before a command and before a file, like t
   const may = async (id, tool_name, input) => { say({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: tool_name, input }] } }); say({ type: 'control_request', request_id: `r-${id}`, request: { subtype: 'can_use_tool', tool_name, input } }); const r = (await next()).response; if (r.request_id !== `r-${id}`) throw new Error('wrong answer'); return r.response.behavior }
   finish(`node: ${await may('a', 'PowerShell', { command: 'node --version', description: 'Show the version of Node' })}, npm: ${await may('b', 'Bash', { command: 'npm --version' })}, file: ${await may('c', 'Write', { file_path: '/elsewhere/x.txt', content: 'hello' })}, other: ${await may('d', 'mcp__mail__send', {})}`)
 }
+const lent = a.includes('--mcp-config') ? JSON.parse(opt('--mcp-config')).mcpServers.nexus : null
+const call = async (method, params) => (JSON.parse((await (await fetch(lent.url, { method: 'POST', headers: { authorization: `Bearer ${process.env.NEXUS_KEY}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).text()).split('data: ')[1])).result
+if (said.includes('BROWSE')) { // one tool of NEXUS per line: name {arguments}
+  const all = []; for (const [, name, input] of said.matchAll(/^(\w+) (\{.*\})$/gm)) { const args = JSON.parse(input); if (typeof args.ref === 'string') args.ref = Number(new RegExp(`\\[(\\d+)\\] \\S+ "${args.ref}"`).exec(all.join('\n'))?.[1]); const r = await call('tools/call', { name, arguments: args }), t = r.content.map(c => c.text ?? `${c.mimeType} ${c.data.length > 2000 ? 'full' : 'empty'}`).join('\n'); use(name + all.length, `mcp__nexus__${name}`, args, t, !!r.isError); all.push(`${r.isError ? 'ERROR ' : ''}${t}`) }
+  finish('```text\n' + all.join('\n---\n') + '\n```')
+}
+if (said.includes('BUILD')) { // a plan, and a job that ends after the answer
+  const plan = states => use('p', 'mcp__nexus__plan', { steps: ['Prepare', 'Build', 'Check'].map((text, i) => ({ text, state: states[i] })) }), jobs = tasks => say({ type: 'system', subtype: 'background_tasks_changed', tasks })
+  plan(['done', 'doing', 'todo']); jobs([{ task_id: 'j', description: 'npm run build' }]); delta('The build is running.'); say({ type: 'result', is_error: false, result: 'x' }); await new Promise(r => setTimeout(r, 1500)); jobs([]); plan(['done', 'done', 'done'])
+  say({ type: 'stream_event', event: { type: 'content_block_start', content_block: { type: 'text' } } }); finish('It is built.')
+}
 if (said.includes('LISTEN')) { delta('Working on it.'); const m = (await next()).message; say({ type: 'user', message: m, isReplay: true }); say({ type: 'result', is_error: false, result: 'Working on it.' }); finish(`\n\nI also read: ${m.content.at(-1).text}`) }
 if (said.includes('SLOW')) { delta('first part'); await new Promise(r => setTimeout(r, 30000)) }
 say({ type: 'rate_limit_event', rate_limit_info: { unifiedWindows: { five_hour: { utilization: 0.08, resetsAt: 1798581000 }, seven_day: { utilization: 0.42, resetsAt: 1798653600 } } } })

@@ -17,6 +17,10 @@ export interface ChatRequest {
   read?(said: string): void
   /** Asks the person. Without it, Claude has no way to act on this PC beyond the open folder. */
   permit?(a: Access, gone: AbortSignal): Promise<boolean>
+  /** Tools NEXUS lends for this answer. */
+  tools?: { config: string; key: string }
+  /** Folder of its own notes, open without asking. `index` is given when a session begins. */
+  notes?: { dir: string; index: string }
   signal: AbortSignal
   onText(delta: string): void
   onUsage?(u: PlanUsage[]): void

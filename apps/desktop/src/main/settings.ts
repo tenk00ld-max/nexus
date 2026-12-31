@@ -5,7 +5,7 @@ export const defaults = (language: 'fr' | 'en'): Settings => ({
   language, theme: NEXUS_THEME, themes: BUILT_IN_THEMES, person: { name: '', photo: null }, personalities: [DEFAULT_PERSONALITY], personalityId: 'default',
   router: { enabled: true, priority: 'balanced', blocked: [], fallback: null }, modelEdits: {}, promptOp: { mode: 'balanced', engine: 'claude', localModel: null },
   integrations: { 'claude-code': true, ollama: true }, ollamaUrl: 'http://127.0.0.1:11434', claudePath: null, checkUpdates: true, claude: { skills: false, connectors: false, allowed: [] },
-  concise: 'off', asks: 'auto', effort: 'auto', split: 'auto', web: true, access: true,
+  concise: 'off', asks: 'auto', effort: 'auto', split: 'auto', web: true, access: true, memory: true,
   buddy: { enabled: true, player: '', skin: null, height: 96, sleepAfter: 90, talks: true }
 })
 const need = (ok: unknown, what: string) => { if (!ok) throw new Error(`invalid:${what}`) }
@@ -37,6 +37,7 @@ export function checkPatch(p: Partial<Settings>): Partial<Settings> {
     case 'split': need(SPLITS.includes(p.split!), k); out.split = p.split; break
     case 'web': need(typeof p.web === 'boolean', k); out.web = p.web; break
     case 'access': need(typeof p.access === 'boolean', k); out.access = p.access; break
+    case 'memory': need(typeof p.memory === 'boolean', k); out.memory = p.memory; break
     case 'concise': need(CONCISE.includes(p.concise!), k); out.concise = p.concise; break
     case 'asks': need(ASKS.includes(p.asks!), k); out.asks = p.asks; break
     case 'checkUpdates': need(typeof p.checkUpdates === 'boolean', k); out.checkUpdates = p.checkUpdates; break

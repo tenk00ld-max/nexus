@@ -2,6 +2,13 @@ import type { News } from './api.ts'
 
 /** Newest first. Written for people, shown once after an update. Add an entry with every version. */
 export const CHANGES: News[] = [
+  { version: '0.9.0', items: [
+    ['Claude remembers: it keeps what it learns for next time, and shares its notes with Claude Code. You can turn this off in Settings.', 'Claude se souvient : il garde ce qu’il apprend pour la prochaine fois, et partage ses notes avec Claude Code. Tu peux couper ça dans Réglages.'],
+    ['Claude has its own browser. It opens a page, reads it, clicks, writes and looks at it, on a phone size too. It asks for each new site, and you type your passwords yourself.', 'Claude a son propre navigateur. Il ouvre une page, la lit, clique, écrit et la regarde, même en taille téléphone. Il demande pour chaque nouveau site, et c’est toi qui tapes tes mots de passe.'],
+    ['For a big task, you see its steps and where it is.', 'Pour un gros travail, tu vois ses étapes et où il en est.'],
+    ['A long command can run in the background: Claude goes on by itself when it ends.', 'Une longue commande peut tourner en arrière-plan : Claude reprend tout seul quand elle finit.'],
+    ['Claude can share a large task between several agents.', 'Claude peut partager un très gros travail entre plusieurs agents.']
+  ] },
   { version: '0.8.2', items: [
     ['Claude checks its own work better: it looks for the real cause, for the same mistake elsewhere, and tries to break what it just changed.', 'Claude vérifie mieux son travail : il cherche la vraie cause, la même erreur ailleurs, et essaie de casser ce qu’il vient de changer.'],
     ['Each conversation starts lighter: the terminal is described once, and connectors only when they are needed.', 'Chaque discussion démarre plus légère : le terminal n’est décrit qu’une fois, et les connecteurs seulement quand ils servent.']

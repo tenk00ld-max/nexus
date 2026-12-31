@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline'
 import { CLAUDE_MODELS } from '@nexus/core'
 import type { PlanUsage, Trace } from '../shared/api.ts'
 import { accessOf, accessRule } from './access.ts'
+import { isNote } from './memory.ts'
 import { ProviderError, withFiles, type ChatRequest, type Provider, type Turn } from './provider.ts'
 
 export interface Launcher { command: string; prefix: string[] }
@@ -49,8 +50,9 @@ export const runClaude = (chosen: string | null, cwd: string, args: string[], ti
   const c = spawn(l.command, [...l.prefix, ...args], { cwd, env: env(), windowsHide: true, timeout, stdio: ['ignore', 'pipe', 'pipe'] }); let out = '', err = ''
   c.stdout.setEncoding('utf8').on('data', d => { out += d }); c.stderr.setEncoding('utf8').on('data', d => { err += d }); c.on('error', e => fail(new ProviderError('missing', e.message))); c.on('close', code => done({ code, out: out.trim(), err: err.trim() }))
 })
+const WAIT = 30 * 60_000
 /** What a tool was used on, in a few words. */
-const target = (name: string, i: any): string => { const v = name === 'Bash' || name === 'PowerShell' ? i?.command : name === 'WebSearch' ? i?.query : name === 'WebFetch' ? i?.url : name === 'Skill' ? i?.skill ?? i?.command : i?.file_path ? String(i.file_path).split(/[\\/]/).at(-1) : i?.pattern; return typeof v === 'string' ? v.slice(0, 200) : '' }
+const target = (name: string, i: any): string => { const v = name === 'Bash' || name === 'PowerShell' ? i?.command : name === 'WebSearch' ? i?.query : name === 'WebFetch' ? i?.url : name === 'Skill' ? i?.skill ?? i?.command : name === 'Agent' || name === 'Task' ? i?.description : name === 'mcp__nexus__browser_open' ? i?.url : name === 'mcp__nexus__browser_act' ? i?.text ?? i?.action : name === 'mcp__nexus__remember' ? i?.title : /__emerald_/.test(name) ? i?.titre ?? i?.requete ?? i?.etoiles?.[0] : i?.file_path ? String(i.file_path).split(/[\\/]/).at(-1) : i?.pattern; return typeof v === 'string' ? v.slice(0, 200) : '' }
 
 export function claudeCode(o: { path: () => string | null; emptyFolder: string; /** Where pictures of windows go. */ look?: string }): Provider {
   const run = (args: string[]) => runClaude(o.path(), o.emptyFolder, args)
@@ -74,24 +76,24 @@ export function claudeCode(o: { path: () => string | null; emptyFolder: string; 
       const write = !!r.folder && !!r.write, x = r.extras ?? { skills: false, connectors: false, allowed: [] }, connectors = x.connectors ? x.allowed.map(toolPrefix) : []
       const web = !r.web ? [] : r.permit || r.folder || connectors.length ? ['WebSearch'] : ['WebSearch', 'WebFetch'] // an opened page could tell it to send files or a connector's data away in an address
       const look = r.permit && process.platform === 'win32' && o.look || null
-      const local = r.permit ? ['Read', 'Glob', 'Grep', 'Write', 'Edit', ...terminals(), ...(r.web ? ['WebFetch'] : [])] : []
-      const tools = [...new Set([...(r.folder ? ['Read', 'Glob', 'Grep'] : []), ...(write ? ['Write', 'Edit'] : []), ...(x.skills ? ['Skill'] : []), ...(x.connectors ? ['ToolSearch'] : []), ...web, ...local])].join(','), rules = [...web, ...(write ? ['Edit(./**)'] : []), ...(x.skills ? ['Skill'] : []), ...connectors].join(',')
+      const local = r.permit ? ['Read', 'Glob', 'Grep', 'Write', 'Edit', ...terminals(), 'Agent', 'TaskStop', ...(r.web ? ['WebFetch'] : [])] : []
+      const tools = [...new Set([...(r.folder ? ['Read', 'Glob', 'Grep'] : []), ...(write ? ['Write', 'Edit'] : []), ...(x.skills ? ['Skill'] : []), ...(x.connectors || r.tools ? ['ToolSearch'] : []), ...web, ...local])].join(','), rules = [...web, ...(write ? ['Edit(./**)'] : []), ...(x.skills ? ['Skill'] : []), ...connectors, ...(r.tools ? ['mcp__nexus'] : [])].join(',')
       const args = [...l.prefix, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
         '--model', r.model, ...(r.effort ? ['--effort', r.effort] : []), '--system-prompt', r.system + (r.permit ? accessRule({ system: process.platform === 'win32' ? version() : process.platform, home: homedir(), folder: r.folder ?? null, look: look && join(look, 'look.ps1') }) : ''), '--tools', tools, ...(rules ? ['--allowedTools', rules] : []), '--settings', JSON.stringify({ showThinkingSummaries: true, ...(r.permit ? { permissions: { ask: ['Bash', 'PowerShell', 'WebFetch'] } } : {}) }), // asked every time, even if the person's own Claude Code settings allow it
-        ...(r.hear ? ['--replay-user-messages'] : []), ...(r.permit ? ['--permission-mode', 'default', '--permission-prompt-tool', 'stdio', ...(look ? ['--add-dir', look] : [])] : []), ...(x.connectors ? [] : ['--strict-mcp-config']), '--setting-sources', x.skills || x.connectors ? 'user' : '',
+        ...(r.hear ? ['--replay-user-messages'] : []), ...(r.tools ? ['--mcp-config', r.tools.config] : []), ...(r.permit ? ['--permission-mode', 'default', '--permission-prompt-tool', 'stdio', ...(look ? ['--add-dir', look] : [])] : []), ...(x.connectors ? [] : ['--strict-mcp-config']), '--setting-sources', x.skills || x.connectors ? 'user' : '',
         ...(r.session ? [r.session.resume ? '--resume' : '--session-id', r.session.id] : ['--no-session-persistence'])]
-      const before = r.history.length ? `<earlier_conversation>\n${r.history.map(t => `<${t.role}>\n${withFiles(t)}\n</${t.role}>`).join('\n')}\n</earlier_conversation>\n\n` : ''
+      const before = (r.notes && !r.session?.resume ? `<your_notes>\n${r.notes.index || 'None yet.'}\n</your_notes>\n\n` : '') + (r.history.length ? `<earlier_conversation>\n${r.history.map(t => `<${t.role}>\n${withFiles(t)}\n</${t.role}>`).join('\n')}\n</earlier_conversation>\n\n` : '')
       const files = (m: Turn) => [...m.attachments.filter(a => a.kind === 'image').map(a => ({ type: 'image', source: { type: 'base64', media_type: a.mime, data: a.data } })), ...m.attachments.filter(a => a.kind === 'pdf').map(a => ({ type: 'document', title: a.name, source: { type: 'base64', media_type: a.mime, data: a.data } }))], content = [...files(r.message), { type: 'text', text: before + withFiles(r.message) }]
       return new Promise<void>((done, fail) => {
         if (r.signal.aborted) return done()
-        const c = spawn(l.command, args, { cwd: r.folder ?? o.emptyFolder, env: env(), windowsHide: true })
+        const c = spawn(l.command, args, { cwd: r.folder ?? o.emptyFolder, env: { ...env(), ...(r.tools ? { NEXUS_KEY: r.tools.key } : {}) }, windowsHide: true })
         let err = '', result: { is_error?: boolean; result?: string; errors?: string[] } | null = null, streamed = false, separate = false, told = 0
         const cwd = r.folder ?? o.emptyFolder, trace: Trace = { program: 'Claude Code', version: null, folder: r.folder ?? null, tools: [], known: [], skills: [], connectors: [], files: [] }, writing = new Map<string, string>(), tell = () => r.onTrace?.(structuredClone(trace))
         const stop = () => { if (r.permit && process.platform === 'win32' && c.pid) spawn('taskkill', ['/pid', String(c.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => c.kill()); else c.kill() }, asking = new Map<string, AbortController>() // a command it started goes with it
         const say = (o: unknown) => { if (c.stdin.writable) c.stdin.write(JSON.stringify(o) + '\n') }
         const decide = async (id: string, q: any) => {
           const a = q?.subtype === 'can_use_tool' ? accessOf(String(q.tool_name), q.input) : null, gone = new AbortController(); asking.set(id, gone)
-          const yes = !!a && await r.permit!(a, gone.signal); asking.delete(id)
+          const yes = q?.subtype === 'can_use_tool' && !!r.notes && isNote(r.notes.dir, String(q.tool_name), q.input) || !!a && await r.permit!(a, gone.signal); asking.delete(id)
           say({ type: 'control_response', response: { subtype: 'success', request_id: id, response: yes ? { behavior: 'allow', updatedInput: q.input } : { behavior: 'deny', message: a ? 'The person said no.' : 'Not allowed in NEXUS.' } } })
         }
         r.signal.addEventListener('abort', stop, { once: true })
@@ -99,7 +101,8 @@ export function claudeCode(o: { path: () => string | null; emptyFolder: string; 
         c.on('error', e => fail(new ProviderError('missing', e.message)))
         c.stdin.on('error', () => {}) // the program may leave before reading; 'close' reports why
         say({ type: 'user', message: { role: 'user', content } }); if (!r.permit && !r.hear) c.stdin.end() // left open, it carries the answers to its requests and what the person adds
-        const later: string[] = []; let begun = false, open = true, leave: NodeJS.Timeout | undefined
+        const over = () => { if (!later.length) { open = false; c.stdin.end() } leave = setTimeout(() => { if (exit === undefined) stop() }, 8000); leave.unref() } // nothing it left running may hold the answer back
+        let idle = false; const later: string[] = []; let begun = false, open = true, leave: NodeJS.Timeout | undefined
         r.hear?.(m => { if (!open || !c.stdin.writable) return false; later.push(m.text); say({ type: 'user', message: { role: 'user', content: [...files(m), { type: 'text', text: withFiles(m) }] } }); return true }, true)
         const lines = createInterface({ input: c.stdout })
         lines.on('line', line => {
@@ -108,19 +111,26 @@ export function claudeCode(o: { path: () => string | null; emptyFolder: string; 
             clearTimeout(leave); if (!begun) { begun = true; return }
             const said = (Array.isArray(e.message?.content) ? e.message.content : [{ text: e.message?.content }]).map((x: any) => typeof x?.text === 'string' ? x.text : '').join('\n'), left = later.filter(t => !said.includes(t))
             if (left.length === later.length) return
-            later.splice(0, later.length, ...left); r.read?.(said); trace.steps = []; trace.files = []; trace.skills = []; delete trace.thought; delete trace.spent; separate = false; return tell()
+            later.splice(0, later.length, ...left); r.read?.(said); trace.steps = []; trace.files = []; trace.skills = []; delete trace.thought; delete trace.spent; delete trace.plan; separate = false; return tell()
           }
           if (e.type === 'control_request' && r.permit) return void decide(String(e.request_id), e.request)
           if (e.type === 'control_cancel_request') return asking.get(String(e.request_id))?.abort()
+          if (idle && (e.type === 'assistant' || e.type === 'stream_event')) { idle = false; clearTimeout(leave) } // called back by something that ended
+          if (e.type === 'system' && e.subtype === 'background_tasks_changed' && r.permit) {
+            trace.jobs = (Array.isArray(e.tasks) ? e.tasks : []).map((t: any) => String(t?.description ?? '').slice(0, 160)); tell()
+            if (idle && open && !trace.jobs!.length) { clearTimeout(leave); leave = setTimeout(over, 20_000); leave.unref() } return // it normally speaks again by itself
+          }
           if (e.type === 'system' && e.subtype === 'init') {
             const names = (v: unknown) => Array.isArray(v) ? v.filter((n): n is string => typeof n === 'string') : []
             trace.version = typeof e.claude_code_version === 'string' ? e.claude_code_version : null; trace.tools = names(e.tools).filter(t => !t.startsWith('mcp__')); trace.known = x.skills ? names(e.skills) : []
-            trace.connectors = (Array.isArray(e.mcp_servers) ? e.mcp_servers : []).flatMap((s: any) => typeof s?.name === 'string' ? [{ name: s.name, state: String(s.status ?? ''), used: false }] : []); return tell()
+            trace.connectors = (Array.isArray(e.mcp_servers) ? e.mcp_servers : []).flatMap((s: any) => typeof s?.name === 'string' && s.name !== 'nexus' ? [{ name: s.name, state: String(s.status ?? ''), used: false }] : []); return tell()
           }
           if ((e.type === 'assistant' || e.type === 'user') && Array.isArray(e.message?.content)) {
             let news = false
             for (const c of e.message.content) {
-              if (c?.type === 'tool_use') {
+              if (c?.type === 'tool_use' && c.name === 'mcp__nexus__plan') {
+                if (!e.parent_tool_use_id && Array.isArray(c.input?.steps)) { trace.plan = c.input.steps.slice(0, 12).flatMap((s: any) => typeof s?.text === 'string' ? [{ text: s.text.slice(0, 160), state: ['doing', 'done'].includes(s.state) ? s.state : 'todo' }] : []); news = true }
+              } else if (c?.type === 'tool_use') {
                 if (!e.parent_tool_use_id && c.name !== 'ToolSearch' && (trace.steps ??= []).length < 80) { trace.steps.push({ tool: String(c.name).replace(/^mcp__(.+?)__/, '$1: ').slice(0, 120), what: target(c.name, c.input) }); news = true }
                 const server = trace.connectors.find(s => String(c.name).startsWith(`${toolPrefix(s.name)}__`)); if (server && !server.used) news = server.used = true
                 const skill = c.name === 'Skill' && (c.input?.skill ?? c.input?.command); if (typeof skill === 'string' && !trace.skills.includes(skill)) { trace.skills.push(skill); news = true }
@@ -139,7 +149,9 @@ export function claudeCode(o: { path: () => string | null; emptyFolder: string; 
             const t = e.event?.delta; if (t?.type === 'thinking_delta' && t.thinking && (trace.thought ?? '').length < 30_000) { trace.thought = (trace.thought ?? '') + t.thinking; if (Date.now() - told > 400) { told = Date.now(); tell() } }
             if (e.event?.type === 'content_block_delta' && t?.type === 'text_delta' && t.text) { r.onText((separate ? '\n\n' : '') + t.text); separate = false; streamed = true }
           } else if (e.type === 'result') {
-            result = e; if (!later.length) { open = false; c.stdin.end() } clearTimeout(leave); leave = setTimeout(() => { if (exit === undefined) stop() }, 8000); leave.unref() // nothing it left running may hold the answer back
+            result = e; idle = true; clearTimeout(leave)
+            // What runs in the background is waited for, and Claude goes on when it ends. Not for ever: a server never ends.
+            if (trace.jobs?.length && !e.is_error) { leave = setTimeout(stop, WAIT); leave.unref() } else over()
             if (trace.thought) tell(); const u = e.usage, n = (v: unknown) => typeof v === 'number' ? v : 0
             if (u && n(u.input_tokens) + n(u.output_tokens)) { trace.spent = { read: n(u.input_tokens) + n(u.cache_creation_input_tokens), cached: n(u.cache_read_input_tokens), written: n(u.output_tokens) }; tell() }
           }

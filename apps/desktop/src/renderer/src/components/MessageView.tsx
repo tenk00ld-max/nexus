@@ -9,7 +9,7 @@ import { explain, useT } from '../i18n.ts'
 import { api, attempt, open, useNexus } from '../store.ts'
 import { AskCard } from './AskCard.tsx'
 import { Button, Icon, Mark } from './ui.tsx'
-import { SplitCard, Work } from './Work.tsx'
+import { Plan, SplitCard, Work } from './Work.tsx'
 
 export function CopyButton({ text }: { text: () => string }) {
   const [done, setDone] = useState(false), t = useT()
@@ -52,6 +52,7 @@ export function MessageView({ m, last }: { m: Message; last: boolean }) {
   return <article data-perch="7" className={`group rise frame px-5 py-4 ${m.status === 'streaming' ? 'orbiting' : ''}`}>
     <div className="mb-2 flex items-center gap-2.5 text-[0.9rem] text-muted"><Mark size={22} thinking={m.status === 'streaming'} />{model}{m.status === 'stopped' && <span>{t('stopped')}</span>}</div>
     <Work trace={m.trace ?? null} live={live && !text} />
+    <Plan trace={m.trace ?? null} live={live} />
     <Text text={text} />
     {tasks.length > 0 && !live && <SplitCard m={m} tasks={tasks} />}
     {asking && m.status === 'streaming' && <p className="mt-2 text-muted">{t('preparing')}</p>}

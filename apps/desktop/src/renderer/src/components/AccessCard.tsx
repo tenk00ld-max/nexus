@@ -1,10 +1,10 @@
-import { FilePen, FileSearch, Globe, SquareTerminal, type LucideIcon } from 'lucide-react'
+import { FilePen, FileSearch, Globe, MousePointerClick, SquareTerminal, type LucideIcon } from 'lucide-react'
 import type { AccessAnswer, AccessAsk } from '../../../shared/api.ts'
 import { useT } from '../i18n.ts'
 import { api, attempt, open, useNexus } from '../store.ts'
 import { Button } from './ui.tsx'
 
-const ICON: Record<AccessAsk['kind'], LucideIcon> = { run: SquareTerminal, read: FileSearch, write: FilePen, page: Globe }
+const ICON: Record<AccessAsk['kind'], LucideIcon> = { run: SquareTerminal, read: FileSearch, write: FilePen, page: Globe, act: MousePointerClick }
 /** What Claude wants to do on this PC, word for word, and the person's answer. Nothing is focused: a key pressed while typing must not say yes. */
 export function AccessCard() {
   const t = useT(), active = useNexus(s => s.active), all = useNexus(s => s.asks), mine = all.filter(a => a.conversationId === active), a = mine[0]; if (!a) return null

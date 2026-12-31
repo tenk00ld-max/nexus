@@ -9,6 +9,7 @@ import { METHODS, type ChatEvent, type NexusApi, type Settings } from '../shared
 import { changesSince } from '../shared/changes.ts'
 import { LINK } from '../shared/link.ts'
 import { kindOf } from '../shared/made.ts'
+import { Browser } from './browser.ts'
 import { Chat } from './chat.ts'
 import { claudeCode, connectClaude, runClaude } from './claude-code.ts'
 import { importClaudeHistory } from './claude-history.ts'
@@ -19,6 +20,7 @@ import { ollama } from './ollama.ts'
 import { connectorAddress, Plugins } from './plugins.ts'
 import { checkPatch, defaults, revive } from './settings.ts'
 import { fetchSkin } from './skins.ts'
+import { Tools } from './tools.ts'
 import { Updates } from './updates.ts'
 
 /** "owner/name", written in by the build. Empty when the app was built without one. */
@@ -50,7 +52,8 @@ function start() {
   const updates = new Updates(updater.autoUpdater, app.isPackaged ? __REPOSITORY__ : '', update => emit({ type: 'update', update }), () => chat.busy)
   const bar = () => { const c = settings.theme.colors; return { color: '#00000000', symbolColor: c.text, height: 44 } }
   const providers = [claudeCode({ path: () => settings.claudePath, emptyFolder, look: prepareLook(emptyFolder) }), ollama(() => settings.ollamaUrl)]
-  const chat = new Chat(db, providers, () => settings, emit), fr = () => settings.language === 'fr', plugins = new Plugins((args, time) => runClaude(settings.claudePath, emptyFolder, args, time))
+  const browser = new Browser(join(import.meta.dirname, '../../build/icon.png'), !app.isPackaged && !!process.env.NEXUS_HIDDEN), tools = new Tools()
+  const chat = new Chat(db, providers, () => settings, emit, { tools, home: emptyFolder, browser: (id, permit) => browser.tools(id, permit) }), fr = () => settings.language === 'fr', plugins = new Plugins((args, time) => runClaude(settings.claudePath, emptyFolder, args, time))
   const open = async (o: OpenDialogOptions) => (await dialog.showOpenDialog(win!, o)).filePaths[0]
   const write = async (name: string, data: unknown) => { const { filePath } = await dialog.showSaveDialog(win!, { defaultPath: name, filters: [{ name: 'JSON', extensions: ['json'] }] }); if (!filePath) return false; writeFileSync(filePath, JSON.stringify(data, null, 2)); return true }
   // 0.3.0 brought glass to every surface: a look saved before gets it once.
@@ -71,7 +74,7 @@ function start() {
     models: () => chat.models(),
     conversations: () => db.conversations(), searchConversations: t => db.search(String(t).slice(0, 200)), messages: id => db.messages(id),
     editConversation: (id, p) => { if (p.projectId !== undefined) db.setSession(id, null); return db.editConversation(id, p) },
-    deleteConversation: id => { chat.stop(id); db.deleteConversation(id) },
+    deleteConversation: id => { chat.stop(id); browser.close(id); db.deleteConversation(id) },
     categories: () => db.categories(), saveCategory: c => db.saveCategory(c), deleteCategory: id => db.deleteCategory(id),
     async pickWorkFolder() {
       const f = await open({ properties: ['openDirectory'] }); if (!f) return null
@@ -111,7 +114,7 @@ function start() {
     exportTheme: t => write(`${parseTheme(t).name}.nexus-theme.json`, parseTheme(t)),
     async importTheme() { const f = await open({ properties: ['openFile'], filters: [{ name: 'NEXUS', extensions: ['json'] }] }); return f ? parseTheme(JSON.parse(readFileSync(f, 'utf8'))) : null },
     exportData: () => write('nexus-data.json', { app: 'NEXUS', version: app.getVersion(), ...db.dump(), settings }),
-    async eraseData() { if (!await sure(fr() ? 'Effacer toutes les conversations, tous les projets et tous les réglages de ce PC, et se déconnecter de Link ? C’est définitif.' : 'Erase every conversation, project and setting on this PC, and sign out of Link? This cannot be undone.', fr() ? 'Tout effacer' : 'Erase everything')) return false; chat.stopAll(); db.erase(); await forgetLink(); from = version; db.saveSetting('seenVersion', version); db.saveSetting('glass', true); db.saveSetting('opClaude', true); settings = read(); return true },
+    async eraseData() { if (!await sure(fr() ? 'Effacer toutes les conversations, tous les projets et tous les réglages de ce PC, et se déconnecter de Link ? C’est définitif.' : 'Erase every conversation, project and setting on this PC, and sign out of Link? This cannot be undone.', fr() ? 'Tout effacer' : 'Erase everything')) return false; chat.stopAll(); db.erase(); await forgetLink(); await browser.forget(); from = version; db.saveSetting('seenVersion', version); db.saveSetting('glass', true); db.saveSetting('opClaude', true); settings = read(); return true },
     async fileData(id, i) { const f = made(id, i), mime = MIME[extname(f).toLowerCase()]; return mime && statSync(f).size < 40e6 ? `data:${mime};base64,${readFileSync(f).toString('base64')}` : null },
     // Pages, pictures and videos open in their usual program. Anything that could run is only shown in its folder.
     async openFile(id, i) { const f = made(id, i); if (['site', 'image', 'video'].includes(kindOf(f)) || /\.(txt|md|pdf|csv)$/i.test(f)) { const e = await shell.openPath(f); if (e) throw new Error(e) } else shell.showItemInFolder(f) },
@@ -126,7 +129,7 @@ function start() {
     if (e.senderFrame !== win?.webContents.mainFrame || !ours(e.senderFrame!.url) || !METHODS.includes(method)) return { ok: false, error: 'refused' }
     try { return { ok: true, value: await (api[method] as (...a: unknown[]) => unknown)(...args) } } catch (err) { return { ok: false, error: (err as Error).message } }
   })
-  app.on('before-quit', () => { chat.stopAll(); db.forgetTemporary() })
+  app.on('before-quit', () => { chat.stopAll(); browser.closeAll(); tools.close(); db.forgetTemporary() })
 
   protocol.handle('nexus-page', q => { const page = previews.get(new URL(q.url).hostname); return new Response(page ?? '', { status: page === undefined ? 404 : 200, headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': PAGE_RULES } }) })
   session.defaultSession.setPermissionRequestHandler((_w, p, ok) => ok(p === 'clipboard-sanitized-write'))
@@ -137,7 +140,9 @@ function start() {
   win.once('ready-to-show', () => { win?.maximize(); win?.show(); if (settings.checkUpdates) void updates.check(); setTimeout(() => { importClaudeHistory(db, folder).then(n => { if (n) emit({ type: 'conversations' }) }, e => console.error(e)) }, 1500) })
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//i.test(url)) void shell.openExternal(url); return { action: 'deny' } })
   win.webContents.on('will-navigate', (e, url) => { if (!ours(url)) e.preventDefault() })
-  win.on('closed', () => { win = null })
+  let fell = 0 // the window can crash when the PC runs out of memory: answers go on here, so it is shown again, but not in a loop
+  win.webContents.on('render-process-gone', (_e, d) => { if (d.reason === 'clean-exit' || Date.now() - fell < 10_000) return; fell = Date.now(); setTimeout(() => { if (win && !win.isDestroyed()) win.webContents.reload() }, 300) })
+  win.on('closed', () => { win = null; browser.closeAll() })
   void (devUrl ? win.loadURL(devUrl) : win.loadFile(page))
 }
 

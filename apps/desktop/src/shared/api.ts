@@ -15,13 +15,17 @@ export interface Trace {
   files: string[]
   /** What it did, in order: the tool, and what it was used on. */
   steps?: { tool: string; what: string }[]
+  /** The steps it set itself. */
+  plan?: { text: string; state: 'todo' | 'doing' | 'done' }[]
+  /** What still runs in the background. */
+  jobs?: string[]
   /** Its thinking, as summed up by Claude itself. */
   thought?: string
   /** Tokens the answer took: new ones read, ones read again from the cache (ten times cheaper or more), written. */
   spent?: { read: number; cached: number; written: number }
 }
 /** Something Claude wants to do on this PC and may not do alone. */
-export interface Access { kind: 'run' | 'read' | 'write' | 'page'; /** The command, path or address, whole. */ what: string; /** In Claude's own words. */ why: string; /** What would be written. */ detail: string }
+export interface Access { kind: 'run' | 'read' | 'write' | 'page' | 'act'; /** The command, path or address, whole. */ what: string; /** In Claude's own words. */ why: string; /** What would be written. */ detail: string }
 export interface AccessAsk extends Access { id: string; conversationId: string }
 /** `always` lasts for this conversation, until NEXUS closes, and for this kind of action only. */
 export type AccessAnswer = 'once' | 'always' | 'no'
@@ -58,6 +62,8 @@ export interface Settings {
   web: boolean
   /** Lets Claude ask to run commands, and to open files and pages, on this PC. Nothing runs without a yes. */
   access: boolean
+  /** Lets Claude keep notes from one conversation to the next. */
+  memory: boolean
   /** What Claude Code may bring from the person's own set-up. A connector works only once it is allowed by name. */
   claude: { skills: boolean; connectors: boolean; allowed: string[] }
 }

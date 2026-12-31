@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { allowed, asksPrompt, CARE_RULE, concisePrompt, effortFor, HISTORY_LIMIT, localModelInstruction, parseSplit, personalityPrompt, recent, rewriter, rewriteRequest, route, settle, SPLIT_RULE, withTasks, detectLanguage, TITLE_RULE, TitleFilter, titleFrom, DEFAULT_PERSONALITY, type Mode, type Model } from '@nexus/core'
 import type { Access, AccessAnswer, AccessAsk, Attachment, ChatEvent, Message, PlanUsage, SendRequest, Settings, Trace } from '../shared/api.ts'
 import type { Database } from './db.ts'
+import { memoryRule, NO_MEMORY, notesFolder, notesIndex, REMEMBER } from './memory.ts'
 import { ProviderError, type Provider, type Turn } from './provider.ts'
+import { PLAN, type Tool, type Tools } from './tools.ts'
 
 const turn = (m: Message): Turn => ({ role: m.role, text: m.text, attachments: m.attachments })
 const MIME = /^image\/(png|jpeg|gif|webp)$/
@@ -28,7 +30,9 @@ export class Chat {
   private waiting = new Map<string, { ask: AccessAsk; done: (ok: boolean) => void }>()
   /** What the person allowed for a whole conversation. Kept in memory only. */
   private granted = new Map<string, Set<Access['kind']>>()
-  constructor(private db: Database, private providers: Provider[], private settings: () => Settings, private emit: (e: ChatEvent) => void) {}
+  constructor(private db: Database, private providers: Provider[], private settings: () => Settings, private emit: (e: ChatEvent) => void,
+    /** What NEXUS lends to Claude: `browser` gives the tools of one conversation, `home` is the folder used when none is open. */
+    private lend?: { tools: Tools; home: string; browser?(id: string, permit: (a: Access) => Promise<boolean>): Tool[] }) {}
 
   /** Models of every AI that is switched on and answers, with the person's own ratings. */
   async models(): Promise<Model[]> {
@@ -151,22 +155,28 @@ export class Chat {
     const s = this.settings(); if (s.router.blocked.includes(model.id)) throw new ProviderError('failed', 'blocked')
     const provider = this.providers.find(p => p.id === model.provider)!, c = this.db.conversation(id), project = c.projectId ? this.db.project(c.projectId) : null
     const personality = s.personalities.find(p => p.id === s.personalityId) ?? DEFAULT_PERSONALITY
-    const system = personalityPrompt(personality) + (s.person.name ? `\nThe person is called ${s.person.name}.` : '') + (project ? `\n\nCurrent project: ${project.name}\n${project.notes}` : '') + [concisePrompt(s.concise), asksPrompt(s.asks), TITLE_RULE, split && s.split !== 'off' && !c.temporary && model.provider === 'claude-code' ? SPLIT_RULE : '', model.provider === 'claude-code' && (s.access || project?.canRead && project.canWrite) ? CARE_RULE : ''].filter(Boolean).map(x => `\n\n${x}`).join('')
+    const claude = model.provider === 'claude-code', where = project?.canRead ? project.folder : null, own = claude && s.memory && !c.temporary, emerald = own && s.claude.connectors && s.claude.allowed.some(a => /emerald/i.test(a))
+    const dir = own && s.access && this.lend && (where || !emerald) ? notesFolder(where ?? this.lend.home) : null, memory = !claude ? '' : c.temporary ? NO_MEMORY : memoryRule({ dir, emerald })
+    const system = personalityPrompt(personality) + (s.person.name ? `\nThe person is called ${s.person.name}.` : '') + (project ? `\n\nCurrent project: ${project.name}\n${project.notes}` : '') + [concisePrompt(s.concise), asksPrompt(s.asks), TITLE_RULE, split && s.split !== 'off' && !c.temporary && model.provider === 'claude-code' ? SPLIT_RULE : '', model.provider === 'claude-code' && (s.access || project?.canRead && project.canWrite) ? CARE_RULE : '', memory].filter(Boolean).map(x => `\n\n${x}`).join('')
     const message = turn(asked); message.text = this.spoken(message.text)
     const past = this.db.messages(id).filter(m => m.seq < asked.seq && m.text), lately = (list: Message[]) => recent(list, HISTORY_LIMIT[s.concise]).map(turn), base = { model: model.ref, system, message, signal, onText: (t: string) => onText(t), effort: s.effort !== 'auto' ? effortFor(model, s.effort) : s.concise === 'max' ? effortFor(model, 'low') : undefined, web: s.web, ...(NATIVE.test(asked.text) ? {} : { read: (said: string) => this.taken(id, said, reply), hear: (say: (m: Turn) => boolean, open: boolean) => { if (!open) return void this.ears.delete(id); this.ears.set(id, say); for (const w of this.later.get(id) ?? []) this.hand(id, w) } }), ...(s.access ? { permit: (a: Access, gone: AbortSignal) => this.permit(id, a, gone) } : {}) }
     const onTrace = (trace: Trace) => { reply.trace = trace; this.db.saveMessage(reply); this.emit({ type: 'trace', conversationId: id, messageId: reply.id, trace }) }
     if (model.provider !== 'claude-code') onTrace({ program: 'Ollama', version: null, folder: null, tools: [], known: [], skills: [], connectors: [], files: [] })
     if (model.provider !== 'claude-code') return provider.chat({ ...base, history: lately(past) })
-    const folder = project?.canRead ? project.folder : null, extras = s.claude, write = !!project?.canWrite, onUsage = (usage: PlanUsage[]) => this.emit({ type: 'usage', usage })
-    if (c.temporary) return provider.chat({ ...base, folder, write, extras, onTrace, onUsage, history: lately(past) }) // no session: nothing is kept on disk
+    const folder = where, extras = own ? s.claude : { ...s.claude, allowed: s.claude.allowed.filter(a => !/emerald/i.test(a)) }, write = !!project?.canWrite, onUsage = (usage: PlanUsage[]) => this.emit({ type: 'usage', usage })
+    const lent = this.lend && (s.access || write) && !NATIVE.test(asked.text) ? await this.lend.tools.lend([PLAN, ...(dir ? [REMEMBER(dir)] : []), ...(s.access ? this.lend.browser?.(id, a => this.permit(id, a, signal)) ?? [] : [])]) : undefined
+    Object.assign(base, { tools: lent, notes: dir ? { dir, index: notesIndex(dir) } : undefined })
+    try {
+    if (c.temporary) return await provider.chat({ ...base, folder, write, extras, onTrace, onUsage, history: lately(past) }) // no session: nothing is kept on disk
     const start = async () => { const session = randomUUID(); await provider.chat({ ...base, folder, write, extras, onTrace, onUsage, history: lately(past), session: { id: session, resume: false } }); this.db.setSession(id, session, reply.seq) }
     if (NATIVE.test(asked.text)) {
       if (!c.session && asked.text.startsWith('/compact')) return onText(s.language === 'fr' ? 'Rien à compacter : la conversation est encore courte.' : 'Nothing to compact: this conversation is still short.', true)
-      return provider.chat({ ...base, folder, extras, onTrace, onUsage, history: [], ...(c.session ? { session: { id: c.session, resume: true } } : {}) })
+      return await provider.chat({ ...base, folder, extras, onTrace, onUsage, history: [], ...(c.session ? { session: { id: c.session, resume: true } } : {}) })
     }
-    if (!c.session) return start()
+    if (!c.session) return await start()
     try { await provider.chat({ ...base, folder, write, extras, onTrace, onUsage, history: past.filter(m => m.seq > c.seen && !NATIVE.test(m.text)).map(turn), session: { id: c.session, resume: true } }); this.db.setSession(id, c.session, reply.seq) }
-    catch (e) { if (e instanceof ProviderError && e.code === 'session-lost') return start(); throw e }
+    catch (e) { if (e instanceof ProviderError && e.code === 'session-lost') return await start(); throw e }
+    } finally { lent?.end() }
   }
 
   /** Prompt OP at its best: the lightest Claude rewrites, knowing what was said just before. */

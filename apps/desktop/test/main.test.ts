@@ -13,6 +13,8 @@ import { Database } from '../src/main/db.ts'
 import { ollama } from '../src/main/ollama.ts'
 import { connectorAddress, Plugins, rank, readCatalogue, readConnectors, readRegistry } from '../src/main/plugins.ts'
 import { changesSince, CHANGES } from '../src/shared/changes.ts'
+import { isNote, notesFolder, notesIndex, REMEMBER } from '../src/main/memory.ts'
+import { PLAN, Tools } from '../src/main/tools.ts'
 import { kindOf, pieces } from '../src/shared/made.ts'
 import { checkPatch, defaults, revive } from '../src/main/settings.ts'
 import { fetchSkin } from '../src/main/skins.ts'
@@ -25,6 +27,7 @@ function install(dir: string) {
 }
 let dir: string, db: Database, s: Settings, events: ChatEvent[], chat: Chat, server: Server, asked: any[]
 const calls = () => existsSync(join(dir, 'log')) ? readFileSync(join(dir, 'log'), 'utf8').trim().split('\n').map(l => JSON.parse(l)) : []
+const arg = (n: number, name: string) => { const { args } = calls()[n]; return args.includes(name) ? args[args.indexOf(name) + 1] : undefined }
 const settled = async (id: string) => { for (let i = 0; i < 400; i++) { const m = db.messages(id).at(-1); if (m?.role === 'assistant' && m.status !== 'streaming') return m; await new Promise(r => setTimeout(r, 20)) } throw new Error('never settled') }
 const send = async (text: string, o: { id?: string; model?: string | null; projectId?: string } = {}) => { const { conversationId } = await chat.send({ conversationId: o.id ?? null, projectId: o.projectId ?? null, text, attachments: [], model: o.model ?? null }); return { id: conversationId, reply: await settled(conversationId) } }
 const opus = 'claude-code/opus', small = 'ollama/llama3.2:3b'
@@ -80,6 +83,40 @@ describe('access to this PC', () => {
     expect(accessOf('Bash', { command: `echo ${'a'.repeat(9000)}; rm x` })!.what).toMatch(/rm x$/); expect(accessOf('PowerShell', { command: 'del \u202egnp.x' })!.what).toBe('del \\u202egnp.x'); expect(accessOf('Bash', {})).toBeNull()
   })
 })
+describe('memory', () => {
+  it('uses the place where Claude Code keeps its notes', () => {
+    const repo = join(dir, 'Jeu é', 'app'); mkdirSync(join(repo, '.git'), { recursive: true }); mkdirSync(join(repo, 'src'))
+    const at = notesFolder(join(repo, 'src'), '/c')!; expect(at).toBe(notesFolder(repo, '/c')); expect(at).toBe(join('/c', 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'), 'memory')); expect(at).toMatch(/Jeu---app/)
+  })
+  it('writes a note and its line, and replaces it under the same name', async () => {
+    const at = join(dir, 'new', 'memory'), note = REMEMBER(at); await note.run({ name: 'Couleur préférée', title: 'Likes [green]', type: 'user', text: 'Fir green.' }); await note.run({ name: 'other', title: 'Other', type: 'x', text: 'y' }); await note.run({ name: 'couleur-preferee', title: 'Likes pink', type: 'user', text: 'Pink, no longer green.' })
+    expect(notesIndex(at)).toBe('- [Likes pink](couleur-preferee.md)\n- [Other](other.md)'); expect(readFileSync(join(at, 'couleur-preferee.md'), 'utf8')).toMatch(/^---\nname: couleur-preferee\ndescription: "Likes pink"\nmetadata:\n  type: user\n---\n\nPink/)
+    await expect(note.run({ name: '../../', title: 'x', text: 'x' })).rejects.toThrow(); await expect(note.run({ name: 'MEMORY', title: 'x', text: 'x' })).rejects.toThrow()
+  })
+  it('opens the notes without asking, and nothing else', () => {
+    const at = join(dir, 'memory'), is = (p: string, tool = 'Write') => isNote(at, tool, { file_path: p }); mkdirSync(at)
+    expect(is(join(at, 'a.md'))).toBe(true); expect(is(join(at, 'MEMORY.md'), 'Edit')).toBe(true)
+    for (const p of [join(at, '..', 'a.md'), `${at}/../../a.md`, join(at, 'run.ps1'), join(at, 'sub', 'a.md'), 'a.md', `${at}2/a.md`]) expect(is(p), p).toBe(false); expect(is(join(at, 'a.md'), 'Bash')).toBe(false)
+  })
+})
+describe('tools lent by NEXUS', () => {
+  it('answer only to the key of an answer still being written', async () => {
+    const tools = new Tools(), l = await tools.lend([PLAN]), url = JSON.parse(l.config).mcpServers.nexus.url, ask = (headers: Record<string, string>) => fetch(url, { method: 'POST', headers, body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' })
+    expect(l.config).not.toContain(l.key); const key = { authorization: `Bearer ${l.key}` }; expect((await (await ask(key)).json()).result.tools[0].name).toBe('plan')
+    expect((await ask({})).status).toBe(401); expect((await ask({ ...key, origin: 'https://evil.example' })).status).toBe(401); l.end(); expect((await ask(key)).status).toBe(401); tools.close()
+  })
+  it('gives the notes once, shows the plan, and waits for what runs in the background', async () => {
+    const tools = new Tools(), config = process.env.CLAUDE_CONFIG_DIR; process.env.CLAUDE_CONFIG_DIR = join(dir, 'config'); s.access = true
+    try {
+      const at = notesFolder(dir)!; mkdirSync(at, { recursive: true }); writeFileSync(join(at, 'MEMORY.md'), '- [Colour](colour.md): likes pink')
+      chat = new Chat(db, [claudeCode({ path: () => s.claudePath, emptyFolder: dir })], () => s, e => events.push(e), { tools, home: dir })
+      const { id, reply } = await send('BUILD', { model: opus }); expect(reply.text).toBe('The build is running.\n\nIt is built.'); expect(reply.trace).toMatchObject({ plan: [{ state: 'done' }, { state: 'done' }, { text: 'Check', state: 'done' }], jobs: [] }); expect(reply.trace!.connectors).toEqual([])
+      expect(events.some(e => e.type === 'trace' && e.trace.jobs?.[0] === 'npm run build' && e.trace.plan?.[1]?.state === 'doing')).toBe(true)
+      expect(calls()[0].text).toContain('likes pink'); await send('hello', { id, model: opus }); expect(calls()[1].text).not.toContain('likes pink'); expect(arg(1, '--system-prompt')).toBe(arg(0, '--system-prompt'))
+      const t = await chat.send({ conversationId: null, projectId: null, text: 'hello', attachments: [], model: opus, temporary: true }); await settled(t.conversationId); expect(calls()[2].text).not.toContain('likes pink'); expect(arg(2, '--system-prompt')).toContain('write nothing about it')
+    } finally { tools.close(); if (config === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = config }
+  })
+})
 describe('Claude Code', () => {
   it('streams an answer, without tools, personal settings or MCP servers', async () => {
     const { id, reply } = await send('hello', { model: opus })
@@ -133,7 +170,6 @@ describe('Claude Code', () => {
 
 describe('like Claude', () => {
   const eventually = async (ok: () => boolean) => { for (let i = 0; i < 300 && !ok(); i++) await new Promise(r => setTimeout(r, 20)); expect(ok()).toBe(true) }
-  const arg = (n: number, name: string) => { const { args } = calls()[n]; return args.includes(name) ? args[args.indexOf(name) + 1] : undefined }
   it('thinks as hard as asked, within what the model knows', async () => {
     await send('a', { model: opus }); s.effort = 'xhigh'; await send('b', { model: opus }); await send('c', { model: 'claude-code/claude-opus-4-6' }); await send('d', { model: 'claude-code/claude-haiku-4-5' })
     expect([0, 1, 2, 3].map(n => arg(n, '--effort'))).toEqual([undefined, 'xhigh', 'high', undefined])
