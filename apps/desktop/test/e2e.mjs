@@ -173,7 +173,7 @@ try {
   })
   await step('remembers everything after a restart', async () => {
     await app.close(); const db = new DatabaseSync(join(dir, 'data', 'nexus.db')); db.exec(`update settings set value = '"0.2.1"' where key = 'seenVersion'`); db.close()
-    app = await launch(); p = await app.firstWindow(); watch(); await p.getByRole('dialog').getByText('What is new in 0.8.1').waitFor(); await p.waitForTimeout(400); await shot('news'); await p.getByRole('button', { name: 'Got it' }).click(); await p.reload(); await p.waitForTimeout(700); assert.equal(await p.getByRole('dialog').count(), 0); await p.getByText('What are we working on?').waitFor(); await p.getByRole('button', { name: /^Write a TypeScript/ }).waitFor()
+    app = await launch(); p = await app.firstWindow(); watch(); await p.getByRole('dialog').getByText('What is new in 0.8.2').waitFor(); await p.waitForTimeout(400); await shot('news'); await p.getByRole('button', { name: 'Got it' }).click(); await p.reload(); await p.waitForTimeout(700); assert.equal(await p.getByRole('dialog').count(), 0); await p.getByText('What are we working on?').waitFor(); await p.getByRole('button', { name: /^Write a TypeScript/ }).waitFor()
     assert.equal(await p.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(242, 242, 242)'); await go('Settings'); await p.getByRole('tab', { name: 'Studio' }).click(); await p.getByRole('button', { name: 'Nexus', exact: true }).click(); await p.getByRole('tab', { name: 'General' }).click(); await p.getByRole('radio', { name: 'Français' }).click(); await p.getByText('Réglages').first().waitFor()
   })
   await step('fits a small window', async () => {

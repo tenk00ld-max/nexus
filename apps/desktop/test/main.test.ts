@@ -1,4 +1,4 @@
-import { CLAUDE_MODELS, parseSplit } from '@nexus/core'
+import { CARE_RULE, CLAUDE_MODELS, parseSplit } from '@nexus/core'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ChatEvent, Settings } from '../src/shared/api.ts'
 import { Chat } from '../src/main/chat.ts'
 import { accessOf } from '../src/main/access.ts'
-import { claudeCode, findClaude, runClaude } from '../src/main/claude-code.ts'
+import { claudeCode, findClaude, runClaude, terminals } from '../src/main/claude-code.ts'
 import { Database } from '../src/main/db.ts'
 import { ollama } from '../src/main/ollama.ts'
 import { connectorAddress, Plugins, rank, readCatalogue, readConnectors, readRegistry } from '../src/main/plugins.ts'
@@ -67,6 +67,14 @@ describe('access to this PC', () => {
   it('forgets the request when the answer is stopped, and offers nothing when switched off', async () => {
     const id = await start(); await wait(); chat.stop(id); expect((await settled(id)).status).toBe('stopped'); await wait(0)
     s.access = false; await send('hello', { model: opus }); const { args } = calls().at(-1); expect(args[args.indexOf('--tools') + 1]).toBe('WebSearch,WebFetch'); expect(args).not.toContain('--permission-prompt-tool')
+  })
+  it('describes one terminal when Git for Windows is there, and both otherwise', () => {
+    const at = (f: string) => (x: any) => x === f, env = { ProgramFiles: 'C:/P' }, bash = join('C:/P', 'Git', 'bin', 'bash.exe')
+    expect(terminals(env, at(bash), true)).toEqual(['Bash']); expect(terminals({ CLAUDE_CODE_GIT_BASH_PATH: 'D:/b.exe' }, at('D:/b.exe'), true)).toEqual(['Bash']); expect(terminals(env, () => false, true)).toEqual(['Bash', 'PowerShell']); expect(terminals({}, () => false, false)).toEqual(['Bash'])
+  })
+  it('asks for careful work only where Claude can change something', async () => {
+    const system = () => { const { args } = calls().at(-1); return args[args.indexOf('--system-prompt') + 1] as string }
+    await send('hello', { model: opus }); expect(system()).toContain(CARE_RULE); s.access = false; await send('hello', { model: opus }); expect(system()).not.toContain(CARE_RULE)
   })
   it('shows the whole command, with nothing hidden in it', () => {
     expect(accessOf('Bash', { command: `echo ${'a'.repeat(9000)}; rm x` })!.what).toMatch(/rm x$/); expect(accessOf('PowerShell', { command: 'del \u202egnp.x' })!.what).toBe('del \\u202egnp.x'); expect(accessOf('Bash', {})).toBeNull()
@@ -158,7 +166,7 @@ describe('like Claude', () => {
   })
   it('shows its thinking and its searches, and searches only when allowed', async () => {
     const { reply } = await send('THINK', { model: opus }); expect(reply.trace).toMatchObject({ thought: 'I compare the two options first.', steps: [{ tool: 'WebSearch', what: 'weather in Lyon' }] }); s.web = false; await send('THINK', { model: opus }); expect(arg(1, '--tools')).toBe('')
-    s.web = true; s.claude = { skills: false, connectors: true, allowed: ['link'] }; await send('THINK', { model: opus }); expect(arg(2, '--tools')).toBe('WebSearch') // with a connector, no page either
+    s.web = true; s.claude = { skills: false, connectors: true, allowed: ['link'] }; await send('THINK', { model: opus }); expect(arg(2, '--tools')).toBe('ToolSearch,WebSearch') // connectors are described only when needed; with a connector, no page either
   })
   it('reads a PDF with Claude only', async () => {
     const pdf = { name: 'a.pdf', kind: 'pdf' as const, mime: 'application/pdf', data: 'JVBERi0=' }; await expect(chat.send({ conversationId: null, projectId: null, text: 'x', attachments: [{ ...pdf, mime: 'text/html' }], model: opus })).rejects.toThrow('file-too-large')

@@ -12,6 +12,13 @@ const SHORTEST = `${SHORT}
 Aim for the shortest answer that is still complete: often one to five sentences. Add detail only where leaving it out would cause a mistake.`
 export const concisePrompt = (c: Concise) => c === 'on' ? SHORT : c === 'max' ? SHORTEST : ''
 
+/** Measured on hidden tests: finds nearly as many buried mistakes as a higher effort, for much less. */
+export const CARE_RULE = `When you change code or files, hold your work to this before you say it is done:
+- Find the cause, not the symptom. Read every file that uses what you touch, and look for the same mistake elsewhere: other callers, copies, caches, saved data, texts and tests.
+- Then attack your own change: what if it fails halfway, runs twice or at the same moment as something else, gets nothing, gets old data, or lands on a boundary? Was something true before that is no longer true?
+- Fix what you find, add a test for it, and run the tests. Say plainly what you could not check.
+Do this in few steps: read files together, and do not narrate it.`
+
 /** Characters of earlier conversation resent when an answer cannot continue a kept session. */
 export const HISTORY_LIMIT: Record<Concise, number> = { off: 160_000, on: 60_000, max: 30_000 }
 /** The end of a conversation, whole turns only, within a size. The last exchange always stays. */

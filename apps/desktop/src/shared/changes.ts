@@ -2,6 +2,10 @@ import type { News } from './api.ts'
 
 /** Newest first. Written for people, shown once after an update. Add an entry with every version. */
 export const CHANGES: News[] = [
+  { version: '0.8.2', items: [
+    ['Claude checks its own work better: it looks for the real cause, for the same mistake elsewhere, and tries to break what it just changed.', 'Claude vérifie mieux son travail : il cherche la vraie cause, la même erreur ailleurs, et essaie de casser ce qu’il vient de changer.'],
+    ['Each conversation starts lighter: the terminal is described once, and connectors only when they are needed.', 'Chaque discussion démarre plus légère : le terminal n’est décrit qu’une fois, et les connecteurs seulement quand ils servent.']
+  ] },
   { version: '0.8.1', items: [
     ['Claude can now do things on your PC itself: run commands, open programs, read and write files. It shows you exactly what and waits for your yes.', 'Claude peut maintenant agir lui-même sur ton PC : lancer des commandes, ouvrir des logiciels, lire et écrire des fichiers. Il te montre quoi exactement et attend ton accord.'],
     ['It can look at the window it opened, to check that its work really runs.', 'Il peut regarder la fenêtre qu’il a ouverte, pour vérifier que son travail marche vraiment.'],

@@ -29,6 +29,10 @@ export function findClaude(chosen: string | null, env = process.env, exists = ex
   return null
 }
 
+/** One terminal is enough: describing a second one to Claude costs 4,000 tokens in every conversation. Without Git for Windows, both stay. */
+export const terminals = (env = process.env, exists = existsSync, windows = process.platform === 'win32') =>
+  !windows || [env.CLAUDE_CODE_GIT_BASH_PATH, ...[env.ProgramFiles, env.LOCALAPPDATA && join(env.LOCALAPPDATA, 'Programs')].map(d => d && join(d, 'Git', 'bin', 'bash.exe'))].some(f => f && exists(f)) ? ['Bash'] : ['Bash', 'PowerShell']
+
 /** Claude Code names the tools of a connector after it, with odd characters replaced. */
 const toolPrefix = (connector: string) => `mcp__${connector.replace(/[^\w-]/g, '_')}`
 
@@ -70,8 +74,8 @@ export function claudeCode(o: { path: () => string | null; emptyFolder: string; 
       const write = !!r.folder && !!r.write, x = r.extras ?? { skills: false, connectors: false, allowed: [] }, connectors = x.connectors ? x.allowed.map(toolPrefix) : []
       const web = !r.web ? [] : r.permit || r.folder || connectors.length ? ['WebSearch'] : ['WebSearch', 'WebFetch'] // an opened page could tell it to send files or a connector's data away in an address
       const look = r.permit && process.platform === 'win32' && o.look || null
-      const local = r.permit ? ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash', ...(process.platform === 'win32' ? ['PowerShell'] : []), ...(r.web ? ['WebFetch'] : [])] : []
-      const tools = [...new Set([...(r.folder ? ['Read', 'Glob', 'Grep'] : []), ...(write ? ['Write', 'Edit'] : []), ...(x.skills ? ['Skill'] : []), ...web, ...local])].join(','), rules = [...web, ...(write ? ['Edit(./**)'] : []), ...(x.skills ? ['Skill'] : []), ...connectors].join(',')
+      const local = r.permit ? ['Read', 'Glob', 'Grep', 'Write', 'Edit', ...terminals(), ...(r.web ? ['WebFetch'] : [])] : []
+      const tools = [...new Set([...(r.folder ? ['Read', 'Glob', 'Grep'] : []), ...(write ? ['Write', 'Edit'] : []), ...(x.skills ? ['Skill'] : []), ...(x.connectors ? ['ToolSearch'] : []), ...web, ...local])].join(','), rules = [...web, ...(write ? ['Edit(./**)'] : []), ...(x.skills ? ['Skill'] : []), ...connectors].join(',')
       const args = [...l.prefix, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
         '--model', r.model, ...(r.effort ? ['--effort', r.effort] : []), '--system-prompt', r.system + (r.permit ? accessRule({ system: process.platform === 'win32' ? version() : process.platform, home: homedir(), folder: r.folder ?? null, look: look && join(look, 'look.ps1') }) : ''), '--tools', tools, ...(rules ? ['--allowedTools', rules] : []), '--settings', JSON.stringify({ showThinkingSummaries: true, ...(r.permit ? { permissions: { ask: ['Bash', 'PowerShell', 'WebFetch'] } } : {}) }), // asked every time, even if the person's own Claude Code settings allow it
         ...(r.hear ? ['--replay-user-messages'] : []), ...(r.permit ? ['--permission-mode', 'default', '--permission-prompt-tool', 'stdio', ...(look ? ['--add-dir', look] : [])] : []), ...(x.connectors ? [] : ['--strict-mcp-config']), '--setting-sources', x.skills || x.connectors ? 'user' : '',
@@ -117,7 +121,7 @@ export function claudeCode(o: { path: () => string | null; emptyFolder: string; 
             let news = false
             for (const c of e.message.content) {
               if (c?.type === 'tool_use') {
-                if (!e.parent_tool_use_id && (trace.steps ??= []).length < 80) { trace.steps.push({ tool: String(c.name).replace(/^mcp__(.+?)__/, '$1: ').slice(0, 120), what: target(c.name, c.input) }); news = true }
+                if (!e.parent_tool_use_id && c.name !== 'ToolSearch' && (trace.steps ??= []).length < 80) { trace.steps.push({ tool: String(c.name).replace(/^mcp__(.+?)__/, '$1: ').slice(0, 120), what: target(c.name, c.input) }); news = true }
                 const server = trace.connectors.find(s => String(c.name).startsWith(`${toolPrefix(s.name)}__`)); if (server && !server.used) news = server.used = true
                 const skill = c.name === 'Skill' && (c.input?.skill ?? c.input?.command); if (typeof skill === 'string' && !trace.skills.includes(skill)) { trace.skills.push(skill); news = true }
                 if ((c.name === 'Write' || c.name === 'Edit') && typeof c.input?.file_path === 'string') writing.set(c.id, resolve(cwd, c.input.file_path))
