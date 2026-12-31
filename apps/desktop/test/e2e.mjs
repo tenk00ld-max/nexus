@@ -186,7 +186,7 @@ try {
     errors.length = 0 // the refused request logs an error, as it should
   })
   await step('comes back by itself when its window crashes', async () => {
-    const text = await app.evaluate(async ({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('renderer') || w.webContents.getURL().startsWith('nexus')); w.webContents.forcefullyCrashRenderer(); for (let i = 0; i < 50; i++) { await new Promise(r => setTimeout(r, 200)); if (w.webContents.isCrashed() || w.webContents.isLoading()) continue; const t = await w.webContents.executeJavaScript('document.body.innerText'); if (t.includes('New conversation')) return t } return '' }); assert.ok(text, 'the window stayed empty')
+    const text = await app.evaluate(async ({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('renderer') || w.webContents.getURL().startsWith('nexus')); w.webContents.forcefullyCrashRenderer(); for (let i = 0; i < 50; i++) { await new Promise(r => setTimeout(r, 200)); if (w.webContents.isCrashed() || w.webContents.isLoading()) continue; const t = await w.webContents.executeJavaScript('document.body.innerText').catch(() => ''); if (t.includes('New conversation')) return t } return '' }); assert.ok(text, 'the window stayed empty')
   })
   await step('remembers everything after a restart', async () => {
     await app.close(); const db = new DatabaseSync(join(dir, 'data', 'nexus.db')); db.exec(`update settings set value = '"0.2.1"' where key = 'seenVersion'`); db.close()
